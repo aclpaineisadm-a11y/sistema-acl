@@ -2736,17 +2736,17 @@ async function blCriarPedido(o,mkt,itens){const c=blCfg();const now=new Date().t
   const ref=S.db.doc("pedidos/bl"+o.id);const ja=await ref.get().catch(()=>null);if(ja&&ja.exists)return null;await ref.set(d);
   setTimeout(async()=>{try{const outro=S.ped.find(x=>x.id!=="bl"+o.id&&String(x.numero)===String(d.numero)&&String(x.criadoEm||"")<=String(d.criadoEm));if(outro){const nn=String(parseInt(nextNum(),10));await S.db.doc("pedidos/bl"+o.id).update({numero:nn})}}catch(e){}},3000);
   return d}
-async function blRodar(manual){if(BL_RUN||!S.db||!window.SB)return;const c=blCfg();if(!manual&&(!c.modo||c.modo==="desligado"))return;if(!blPodeRodar())return;
+async function blRodar(manual,so){if(BL_RUN||!S.db||!window.SB)return;const c=blCfg();if(!manual&&(!c.modo||c.modo==="desligado"))return;if(!blPodeRodar())return;
   if(!manual){try{const g=await S.db.doc("blingRun/status").get();const d=g&&(g.data?g.data():g);if(d&&d.em&&Date.now()-new Date(d.em).getTime()<4*60000)return}catch(e){}}
   BL_RUN=true;const res={lidos:0,novos:0,criados:0,fila:0,teste:0,erros:[]};
   try{try{await S.db.doc("blingRun/status").set({em:new Date().toISOString(),por:S.uid||""})}catch(e){}await blDepara();
     const desde=String(c.desde||"2026-12-01T00:00");const dIni=desde.slice(0,10);const hoje=today();const lista=[];
-    for(let pg=1;pg<=20;pg++){const r=await blCall({acao:"pedidos",dataInicial:dIni,dataFinal:hoje,pagina:pg,limite:100});const L=(r.dados&&r.dados.data)||[];lista.push(...L);if(L.length<100)break}
+    if(so)lista.push(...so.map(id=>({id:String(id)})));else for(let pg=1;pg<=20;pg++){const r=await blCall({acao:"pedidos",dataInicial:dIni,dataFinal:hoje,pagina:pg,limite:100});const L=(r.dados&&r.dados.data)||[];lista.push(...L);if(L.length<100)break}
     res.lidos=lista.length;const ign=(c.situacoesIgnorar||[12]).map(String);
     const criados=new Set(S.all.map(p=>String(p.blingId||"")).filter(Boolean));const filaSt={};(S.blf||[]).forEach(f=>filaSt[String(f.blingId)]=f.status);
     for(const o0 of lista){const id=String(o0.id);if(criados.has(id)||filaSt[id]==="ignorado"||filaSt[id]==="criado")continue;if(filaSt[id]==="teste"&&c.modo!=="ligado")continue;if(o0.situacao&&ign.includes(String(o0.situacao.id)))continue;
       res.novos++;let o;try{const r=await blCall({acao:"pedido",id});o=r.dados&&r.dados.data;await new Promise(x=>setTimeout(x,350))}catch(e){res.erros.push(id+": "+e.message);continue}if(!o)continue;
-      const dt=String(o.data||"")+"T"+String(o.hora||"00:00").slice(0,5);if(dt<desde)continue;if(o.situacao&&ign.includes(String(o.situacao.id)))continue;
+      const dt=String(o.data||"")+"T"+String(o.hora||"00:00").slice(0,5);if(dt<desde&&!so)continue;if(o.situacao&&ign.includes(String(o.situacao.id)))continue;
       const mkt=blMkt(o);const {itens,falta}=blItens(o);
       const resumo={blingId:id,blingNumero:String(o.numero||""),mktNumero:String(o.numeroLoja||""),mkt,loja:o.loja&&o.loja.id?String(o.loja.id):"",data:String(o.data||""),comprador:(o.contato&&o.contato.nome)||"",total:blNum(o.total),situacao:o.situacao?String(o.situacao.id)+(o.situacao.valor!=null?" ("+o.situacao.valor+")":""):"",
         itensBling:(o.itens||[]).map(it=>({codigo:String(it.codigo||""),descricao:String(it.descricao||""),qtd:blNum(it.quantidade),valor:blNum(it.valor)})),itensSistema:itens.map(i=>({codigo:i.codigo,desc:i.desc,qtd:i.qtd,preco:i.preco,complemento:i.complemento})),falta,em:new Date().toISOString()};
@@ -2764,7 +2764,7 @@ async function blAutoLiberar(){for(const p of S.ped.filter(x=>x.blingId&&!libera
 async function renderBling(forca){const box=$("#bl-box");if(!box)return;const c=blCfg();let st=S.blSt&&!forca&&Date.now()-S.blSt.t<60000?S.blSt.v:null;if(!st){try{st=await blCall({acao:"status"})}catch(e){st={erro:e.message}}S.blSt={t:Date.now(),v:st}}
   const run=S.blRun||{};const fila=(S.blf||[]).filter(f=>f.status==="pendente").sort((a,b)=>String(a.data).localeCompare(String(b.data)));const teste=(S.blf||[]).filter(f=>f.status==="teste").sort((a,b)=>String(b.data).localeCompare(String(a.data)));
   const lojas=[...new Set((S.blf||[]).map(f=>f.loja).filter(Boolean).concat(Object.keys(c.lojas||{})))];
-  box.innerHTML=blPastasHtml()+`<div class="grid2">
+  box.innerHTML=blImpHtml()+blPastasHtml()+`<div class="grid2">
     <div class="panel"><div class="panel-h"><h3>Conexão</h3></div><div class="panel-b" style="display:flex;flex-direction:column;gap:10px">
       ${st&&st.erro?`<div class="banner" style="display:block">${esc(st.erro)}</div>`:""}
       <div>Client ID e Secret no Supabase: <b>${st&&st.secrets?"✅ configurados":"❌ faltando"}</b></div>
@@ -2794,6 +2794,15 @@ async function renderBling(forca){const box=$("#bl-box");if(!box)return;const c=
       if(!ok)return toast("Não achei um dos produtos. Escolha da lista (código + nome).",true);await S.db.doc("config/bling").set(Object.assign({},c,{aprendidos:ap}));toast("Ligação salva. O pedido entra na próxima busca (ou clique em Buscar agora).");return}
     const bi=t.closest("[data-blign]");if(bi){const ap=Object.assign({},c.aprendidos||{});ap[bi.dataset.blign]={ign:true,em:new Date().toISOString(),por:S.uid||""};await S.db.doc("config/bling").set(Object.assign({},c,{aprendidos:ap}));toast("Este código não será produzido.");return}
     const fi=t.closest("[data-blfign]");if(fi){confirmBox("Ignorar este pedido?","Ele não vira pedido de produção. Use para pedido cancelado, teste ou que já foi lançado no JOB.","Ignorar",async m=>{await S.db.doc("blingFila/"+fi.dataset.blfign).update({status:"ignorado",motivoIgnorar:m||"",ignoradoPor:S.uid||""});toast("Pedido ignorado")});return}}}
+/* Importar pedido antigo do Bling pelo numero da venda (ignora a data de inicio) */
+function blImpHtml(){return `<div class="panel"><div class="panel-h"><h3>Importar pedido antigo do Bling</h3></div><div class="panel-b"><div class="small muted" style="margin-bottom:6px">Para pedidos pagos antes de 01/12 que precisam entrar no sistema. Digite os números de venda do Bling separados por vírgula.</div><div class="row" style="gap:8px"><input id="bl-imp-n" placeholder="ex.: 16543, 16211" style="flex:1"><button class="btn primary" id="bl-imp-go">Importar</button></div><div class="small" id="bl-imp-r" style="margin-top:6px"></div></div></div>`}
+async function blImportarNums(txt){const nums=[...new Set(String(txt).split(/[^0-9]+/).filter(Boolean))];if(!nums.length)throw new Error("Digite ao menos um número.");
+  const ini=new Date(Date.now()-60*864e5).toISOString().slice(0,10);const ach={};
+  for(let pg=1;pg<=30&&Object.keys(ach).length<nums.length;pg++){const r=await blCall({acao:"pedidos",dataInicial:ini,dataFinal:today(),pagina:pg,limite:100});const L=(r.dados&&r.dados.data)||[];L.forEach(o=>{const n=String(o.numero||"");if(nums.includes(n))ach[n]=String(o.id)});if(L.length<100)break}
+  const falt=nums.filter(n=>!ach[n]);const ids=Object.values(ach);if(ids.length)await blRodar(true,ids);return {ok:Object.keys(ach),falt}}
+document.addEventListener("click",async e=>{const g=e.target.closest("#bl-imp-go");if(!g)return;const out=$("#bl-imp-r");g.disabled=true;out.textContent="Buscando no Bling…";
+  try{const r=await blImportarNums($("#bl-imp-n").value);out.textContent=(r.ok.length?"Importados/conferidos: "+r.ok.join(", ")+". ":"")+(r.falt.length?"Não achei no Bling (últimos 60 dias): "+r.falt.join(", "):"");toast("Importação concluída")}
+  catch(err){out.textContent=err.message||String(err);toast(err.message||String(err),true)}finally{g.disabled=false}});
 /* Pastas dos pedidos de marketplace em lote */
 function blPastasLista(){const d=$("#bl-pdata")?$("#bl-pdata").value:today();const fi=$("#bl-pfiltro")?$("#bl-pfiltro").value:"nao";return S.ped.filter(p=>p.blingId&&String(p.dataPedido||"").slice(0,10)===d&&p.status!=="cancelado"&&(fi==="todas"||!(p.pastaImpressa&&p.pastaImpressa.em))).sort((a,b)=>(+a.numero||0)-(+b.numero||0))}
 function blPastasHtml(){const L=blPastasLista();const d=$("#bl-pdata")?$("#bl-pdata").value:today();const fi=$("#bl-pfiltro")?$("#bl-pfiltro").value:"nao";
