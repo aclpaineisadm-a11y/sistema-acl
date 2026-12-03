@@ -2864,10 +2864,14 @@ async function blEmitirNotas(lista,info){const erros={};for(let i=0;i<lista.leng
     if(r.error||!r.data||!r.data.notas){let m="falha ao falar com o Bling";try{const c=r.error&&r.error.context;const jj=c&&c.json?await c.json():null;if(jj&&jj.erro)m=jj.erro}catch(e){}for(const p of lote)erros[p.id]=m;continue}
     for(const p of lote){const n=r.data.notas[String(p.blingId)];if(!n||n.erro)erros[p.id]=(n&&n.erro)||"sem resposta do Bling";else if(n.nf&&n.nf.numero){try{await S.db.doc("pedidos/"+p.id).update({nfNumero:String(n.nf.numero),nfEm:new Date().toISOString()})}catch(e){}}}}
   return erros}
+function blPergunta(t,txt,lab){return new Promise(res=>{let feito=false;const fim=v=>{if(feito)return;feito=true;clearInterval(iv);res(v)};
+  openModal(`<div class="panel-h"><h3>${esc(t)}</h3></div><div class="panel-b"><p style="margin:0 0 14px">${esc(txt)}</p><div class="foot" style="margin-top:12px"><button type="button" class="btn" id="bl-cf-no">Não emitir</button><button type="button" class="btn primary" id="bl-cf-ok">${esc(lab)}</button></div></div>`);
+  $("#bl-cf-ok").addEventListener("click",()=>{fim(true);closeModal()});$("#bl-cf-no").addEventListener("click",()=>{fim(false);closeModal()});
+  const iv=setInterval(()=>{if(!document.getElementById("bl-cf-ok"))fim(false)},400)})}
 async function blEtiquetasImprimir(ps,btn){if(!ps.length)return toast("Marque pelo menos um pedido.",true);const txt=btn?btn.textContent:"";const info=t=>{if(btn)btn.textContent=t};
   if(btn)btn.disabled=true;try{let {imgs,falhas}=await blEtiquetasDe(ps,info);let erroNf={},aguardando=[];
     const semEt=falhas.filter(f=>f.p.blingId).map(f=>f.p);
-    if(semEt.length&&confirm(semEt.length+" pedido(s) ainda sem etiqueta: "+semEt.map(p=>numFmt(p.numero)).join(", ")+".\n\nO sistema vai EMITIR a nota fiscal desses pedidos no Bling, enviar para a SEFAZ e depois buscar a etiqueta.\n\nAtenção: nota emitida só pode ser cancelada em até 24 horas.\n\nEmitir as notas agora?")){
+    if(semEt.length&&await blPergunta("Emitir nota fiscal?",semEt.length+" pedido(s) ainda sem etiqueta: "+semEt.map(p=>numFmt(p.numero)).join(", ")+". O sistema vai EMITIR a nota fiscal desses pedidos no Bling, enviar para a SEFAZ e depois buscar a etiqueta. Atenção: nota emitida só pode ser cancelada em até 24 horas.","Emitir as notas e imprimir")){
       erroNf=await blEmitirNotas(semEt,info);let pend=semEt.filter(p=>!erroNf[p.id]);const tot=pend.length;
       for(let t=0;t<8&&pend.length;t++){info("Aguardando etiquetas do marketplace… "+(tot-pend.length)+"/"+tot);await new Promise(r=>setTimeout(r,15000));const r2=await blEtiquetasDe(pend,null);imgs.push(...r2.imgs);pend=r2.falhas.map(f=>f.p)}
       aguardando=pend;falhas=falhas.filter(f=>!f.p.blingId)}
