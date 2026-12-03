@@ -982,7 +982,7 @@ function errMsg(e){const c=e&&e.code;if(c==="invalid_argument")return"Sem permis
 /* ---------- vendas: regras ---------- */
 const ceilR=v=>{v=+v||0;return v>0?Math.ceil(v-1e-6):v};
 const totalItens=p=>r2((p.itens||[]).reduce((a,i)=>a+itemTotal(i),0));
-function totalDe(p){const t=totalItens(p);if(!t&&+p.valor)return +p.valor;return ceilR(r2(t-(+p.desconto||0)+(+p.outros||0)+(+p.frete||0)))}
+function totalDe(p){const t=totalItens(p);if(!t&&+p.valor)return +p.valor;const v=r2(t-(+p.desconto||0)+(+p.outros||0)+(+p.frete||0));return p.blingId?v:ceilR(v)} /* marketplace (Bling): valor exato da nota, sem arredondar */
 const vendido=p=>p.status!=="cancelado";
 const dataVenda=p=>String(p.dataPedido||p.criadoEm||"").slice(0,10);
 const cliBy=id=>S.cli.find(c=>c.id===id);
@@ -2733,7 +2733,7 @@ async function blCriarPedido(o,mkt,itens){const c=blCfg();const now=new Date().t
   const d={vendedorId:blVendMkt(),tabela:0,clienteId:cli.id,cliente:comprador?comprador+" ("+mkt+")":cli.nome,contato:"",origem:mkt,dataPedido:data,prazo,prazoArteDias:0,dataEvento:"",semEvento:true,itens,linhas,desconto:0,outros:0,frete,
     parcelas:[{dias:0,venc:data,forma:"Marketplace",valor:total,obs:"Pago via "+mkt+" · pedido "+(o.numeroLoja||"")}],forma:"Marketplace",clienteDissePago:false,comprovanteObs:"",entrega:{tipo:"envio",endereco:"Envio pelo "+mkt+" (etiqueta do marketplace)"},arteNecessaria:false,
     obs:"Pedido "+mkt+" nº "+(o.numeroLoja||"—")+" · Bling nº "+(o.numero||o.id),obsInterna:"",midias:[],prioridade:"normal",pular:[],
-    blingId:String(o.id),blingNumero:String(o.numero||""),mktNumero:String(o.numeroLoja||""),comprador};
+    blingId:String(o.id),blingNumero:String(o.numero||""),mktNumero:String(o.numeroLoja||""),comprador,taxasMkt:(o.taxas&&(+o.taxas.taxaComissao||+o.taxas.custoFrete))?{comissao:blNum(o.taxas.taxaComissao),frete:blNum(o.taxas.custoFrete),base:blNum(o.taxas.valorBase)}:null};
   const soma=r2(itens.reduce((a,i)=>a+i.qtd*i.preco,0)+frete);if(total>0&&Math.abs(soma-total)>=0.01){if(soma>total)d.desconto=r2(soma-total);else d.outros=r2(total-soma)}
   d.valor=totalDe(d);
   Object.assign(d,{criadoEm:now,por:S.uid||"",vendedor:"",fase:"pedido",numero:String(parseInt(nextNum(),10)),status:"aguardando",pagamento:{ok:true,em:now,por:"bling",obs:"Pago via "+mkt},arte:{ok:false},material:{ok:false},liberado:{ok:false},trilha:[{s:"vendas",a:"criado",em:now,por:S.uid||"",obs:"Pedido "+mkt+" importado do Bling automaticamente"}]});
@@ -2873,13 +2873,16 @@ let BL_PDFJS=null;async function blPdfImgs(b64){if(!BL_PDFJS){BL_PDFJS=await imp
       if(u<0||(b-a)*(u-t)<W*H/200)continue;const m=8;a=Math.max(0,a-m);t=Math.max(0,t-m);b=Math.min(W,b+m);u=Math.min(H,u+m);
       const o=document.createElement("canvas");o.width=b-a;o.height=u-t;o.getContext("2d").drawImage(cv,a,t,b-a,u-t,0,0,b-a,u-t);out.push(o.toDataURL("image/png"))}}
   return out}
-async function blEtiquetasDe(ps,info){const imgs=[],falhas=[];const fila=ps.filter(p=>p.blingId);
-  for(let i=0;i<fila.length;i+=8){const lote=fila.slice(i,i+8);if(info)info("Buscando etiquetas no Bling… "+Math.min(i+8,fila.length)+"/"+fila.length);
-    const r=await window.SB.functions.invoke("bling",{body:{acao:"etiquetaZpl",ids:lote.map(p=>p.blingId)}});const et=(r.data&&r.data.etiquetas)||{};
-    for(const p of lote){const e=et[String(p.blingId)];if(!e||e.erro||!e.arquivos||!e.arquivos.length){falhas.push({p,motivo:(e&&e.erro)||"sem resposta"});continue}
-      let pi=[];for(const a of e.arquivos){try{if(a.tipo==="zpl")pi.push(...await blZplImgs(a.conteudo))}catch(err){}}
-      if(!pi.length){try{const r2=await window.SB.functions.invoke("bling",{body:{acao:"etiquetaZpl",ids:[p.blingId],formato:"PDF"}});const e2=r2.data&&r2.data.etiquetas&&r2.data.etiquetas[String(p.blingId)];if(e2&&e2.arquivos)for(const a of e2.arquivos)if(a.tipo==="pdf")pi.push(...await blPdfImgs(a.conteudo))}catch(err){}}
-      if(pi.length)imgs.push({p,imgs:pi});else falhas.push({p,motivo:"formato da etiqueta não reconhecido"})}}
+function blComPrazo(pr,ms){return Promise.race([pr,new Promise(r=>setTimeout(()=>r({error:{message:"tempo esgotado"}}),ms))])}
+async function blEtiquetasDe(ps,info){const imgs=[],falhas=[];const fila=ps.filter(p=>p.blingId);const N=6;
+  for(let i=0;i<fila.length;i+=N){const lote=fila.slice(i,i+N);if(info)info("Buscando etiquetas no Bling… "+Math.min(i+N,fila.length)+"/"+fila.length);
+    let et={};for(let t=0;t<2;t++){let r;try{r=await blComPrazo(window.SB.functions.invoke("bling",{body:{acao:"etiquetaZpl",ids:lote.map(p=>p.blingId)}}),90000)}catch(e){r={error:e}}if(r&&r.data&&r.data.etiquetas){et=r.data.etiquetas;break}await new Promise(z=>setTimeout(z,2000))}
+    for(const p of lote){try{const e=et[String(p.blingId)];if(!e||e.erro||!e.arquivos||!e.arquivos.length){falhas.push({p,motivo:(e&&e.erro)||"o Bling não respondeu (tente de novo)"});continue}
+      let pi=[];const zs=e.arquivos.filter(a=>a.tipo==="zpl"),pdfs=e.arquivos.filter(a=>a.tipo==="pdf");
+      for(const a of zs){try{pi.push(...await blZplImgs(a.conteudo))}catch(err){}}
+      if(!pi.length&&!zs.length){for(const a of pdfs){try{pi.push(...await blPdfImgs(a.conteudo))}catch(err){}}}
+      if(!pi.length){try{const r2=await blComPrazo(window.SB.functions.invoke("bling",{body:{acao:"etiquetaZpl",ids:[p.blingId],formato:"PDF"}}),60000);const e2=r2.data&&r2.data.etiquetas&&r2.data.etiquetas[String(p.blingId)];if(e2&&e2.arquivos)for(const a of e2.arquivos)if(a.tipo==="pdf")pi.push(...await blPdfImgs(a.conteudo))}catch(err){}}
+      if(pi.length)imgs.push({p,imgs:pi});else falhas.push({p,motivo:"formato da etiqueta não reconhecido"})}catch(err){falhas.push({p,motivo:"erro ao montar a etiqueta"})}}}
   for(const p of ps.filter(p=>!p.blingId))falhas.push({p,motivo:"pedido sem vínculo com o Bling"});
   return {imgs,falhas}}
 function blEtqMotivo(m){m=String(m||"");if(/não foi encontrado|nao foi encontrado|ainda não disponível/i.test(m))return "etiqueta ainda não gerada no Bling (falta nota fiscal autorizada ou o envio)";return m}
@@ -2901,7 +2904,7 @@ function blTemaDe(an,desc,vari){an=String(an||"");if(!an||/^estrutura/i.test(Str
   const lig=new Set(["de","do","da","dos","das","e","o","a"]);const norm=x=>x.toLowerCase().replace(/[^a-zà-ú]/gi,"");const bom=x=>{const k=norm(x);return !!k&&!/\d/.test(x)&&!stop.has(k)&&!lig.has(k)};
   if(vari&&String(vari).split(/\s+/).some(bom))return"";
   const w=an.split(/\s+/);const ti=w.findIndex(x=>/^tema$/i.test(x));
-  if(ti>=0){const out=[];for(const x of w.slice(ti+1)){if(bom(x)||lig.has(x.toLowerCase()))out.push(x);else break}while(out.length&&lig.has(out[out.length-1].toLowerCase()))out.pop();if(out.length)return out.join(" ")}
+  if(ti>=0){const out=[];let k=ti+1;for(;k<w.length;k++){const x=w[k];if(bom(x)||lig.has(x.toLowerCase()))out.push(x);else break}while(out.length&&lig.has(out[out.length-1].toLowerCase()))out.pop();const mn=w[k]&&/^\d{1,3}$/.test(w[k])?w[k]:"";if(out.length)return out.join(" ")+(mn?" – Modelo "+mn.padStart(2,"0"):"")}
   const ok=w.map(bom);return w.filter((x,i)=>ok[i]||(lig.has(x.toLowerCase())&&ok[i-1]&&ok[i+1])).join(" ").trim()}
 function blFichaImgs(p){const W=812,H=1218;
   const mkc=()=>{const cv=document.createElement("canvas");cv.width=W;cv.height=H;const c=cv.getContext("2d");c.fillStyle="#fff";c.fillRect(0,0,W,H);c.fillStyle="#000";c.textBaseline="top";return [cv,c]};
@@ -2911,8 +2914,8 @@ function blFichaImgs(p){const W=812,H=1218;
   let antAn="";const its=[];for(const i of (p.itens||[])){const cp=String(i.complemento||"");const vm=/Variação:\s*([^\n]+)/i.exec(cp);const am=/(?:Anúncio|Parte do kit):\s*([^\n]+)/i.exec(cp);const kit=/Parte do kit:/i.test(cp);
     const vari=vm?vm[1].trim():"";let an=am?am[1].trim().replace(/\s+[A-Za-zÀ-ú]+\s*:\s*[^:]*$/,""):"";const livre=(!vm&&!am)?cp.replace(/\s+/g," ").trim():"";
     if(kit){const g=its[its.length-1];if(g&&g.kitAn===an){g.partes.push(String(i.desc||i.codigo||""));g.sub2="Contém: "+g.partes.join(" + ");continue}
-      const tk=blTemaDe(an,"",vari);its.push({kitAn:an,partes:[String(i.desc||i.codigo||"")],main:(+i.qtd||1)+"x  "+(vari?(/^kit/i.test(vari)?vari.toUpperCase():"KIT – "+vari):"KIT")+(tk?" – "+tk:""),sub:"",sub2:"Contém: "+String(i.desc||i.codigo||"")});continue}
-    const tm=blTemaDe(an,i.desc,vari);its.push({main:(+i.qtd||1)+"x  "+String(i.desc||i.codigo||"")+(tm?" – "+tm:"")+(vari?" – "+vari:"")+(livre?" – "+livre:""),sub:""})}
+      const tk=blTemaDe(an,"",vari);its.push({kitAn:an,partes:[String(i.desc||i.codigo||"")],main:(+i.qtd||1)+"x  "+(vari?(/^kit/i.test(vari)?vari.toUpperCase():"KIT – "+vari):"KIT")+(tk?" – "+tk:""),sub:i.blingCodigo?"Cód. "+i.blingCodigo:"",sub2:"Contém: "+String(i.desc||i.codigo||"")});continue}
+    const tm=blTemaDe(an,i.desc,vari);its.push({main:(+i.qtd||1)+"x  "+String(i.desc||i.codigo||"")+(tm?" – "+tm:"")+(vari?" – "+vari:"")+(livre?" – "+livre:""),sub:i.blingCodigo?"Cód. "+i.blingCodigo:""})}
   const TOPO=262,FIM=H-74,AREA=FIM-TOPO;
   const medir=(sz)=>its.map(it=>{F(c0,sz,true);const a=quebra(c0,it.main,W-56);let b=[];if(it.sub){F(c0,Math.round(sz*.72),false);b=quebra(c0,it.sub,W-56);if(b.length>2){b=b.slice(0,2);b[1]=b[1].replace(/\s*\S*$/,"")+" …"}}
     let k=[];if(it.sub2){F(c0,Math.round(sz*.8),true);k=quebra(c0,it.sub2,W-56)}
@@ -2944,7 +2947,9 @@ async function blEtiquetasImprimir(ps,btn){if(!ps.length)return toast("Marque pe
     for(const f of falhas)linhas.push("<b>"+numFmt(f.p.numero)+"</b> – "+esc(blEtqMotivo(f.motivo)));
     if(imgs.length){const comFicha=blFichaOn();const paginas=imgs.flatMap(x=>comFicha?[...blFichaImgs(x.p),...x.imgs]:x.imgs);
       await imprimir('<!doctype html><html><head><meta charset="utf-8"><title>Etiquetas</title><style>@page{size:100mm 150mm;margin:0}html,body{margin:0;padding:0}img{display:block;width:100mm;height:150mm;object-fit:contain;break-after:page;page-break-after:always}img:last-child{break-after:auto;page-break-after:auto}</style></head><body>'+paginas.map(s=>'<img src="'+s+'">').join("")+'</body></html>');
-      const now=new Date().toISOString();for(const x of imgs){try{await S.db.doc("pedidos/"+x.p.id).update({etiquetaImpressa:{em:now,por:S.uid||""}})}catch(e){}}}
+      const bar=document.querySelector("#prev-ov > div");if(bar){const nums=imgs.map(x=>numFmt(x.p.numero));const bt=document.createElement("button");bt.type="button";bt.className="btn primary";bt.id="prev-ok-etq";bt.textContent="✔ Saiu certo: marcar "+imgs.length+" como impressa(s)";bt.title="Pedidos: "+nums.join(", ");
+        bt.onclick=async()=>{bt.disabled=true;bt.textContent="Marcando…";const now=new Date().toISOString();for(const x of imgs){try{await S.db.doc("pedidos/"+x.p.id).update({etiquetaImpressa:{em:now,por:S.uid||""}})}catch(e){}}toast(imgs.length+" etiqueta(s) marcadas como impressas");const ov=document.getElementById("prev-ov");if(ov)ov.remove();const w=$("#bl-pastas");if(w)w.outerHTML=blPastasHtml()};
+        const info=document.createElement("span");info.className="small";info.style.cssText="color:#555";info.textContent="Só marque depois de conferir as etiquetas na Zebra. Se fechar sem marcar, os pedidos continuam na lista.";bar.insertBefore(info,bar.querySelector("#prev-close"));bar.insertBefore(bt,bar.querySelector("#prev-close"))}}
     if(linhas.length)blEtqPainel((imgs.length?imgs.length+" etiqueta(s) enviadas para impressão. ":"Nenhuma etiqueta impressa. ")+linhas.length+" pedido(s) sem etiqueta:",linhas);
     else if(imgs.length)toast(imgs.length+" etiqueta(s) prontas para imprimir na Zebra");
     setTimeout(()=>{const w=$("#bl-pastas");if(w)w.outerHTML=blPastasHtml()},1500)}
@@ -2975,12 +2980,38 @@ function pedidosFiltro(ini,fim,incluirCanc){return S.ped.filter(p=>(incluirCanc|
 function itensFiltro(ps){const out=[];ps.forEach(p=>(p.itens||[]).forEach(i=>{const pr=i.produtoId&&prodBy(i.produtoId);if(R.grp&&(!pr||pr.grupo!==R.grp))return;out.push({p,i,pr,total:itemTotal(i),bruto:itemBruto(i)})}));return out}
 function agrupa(lista,chave,soma){const m=new Map();lista.forEach(x=>{const k=chave(x);if(k==null)return;const o=m.get(k)||{};soma(o,x);m.set(k,o)});return m}
 function curvaABC(rows,campo){const tot=rows.reduce((a,r)=>a+(+r[campo]||0),0);let ac=0;rows.slice().sort((a,b)=>b[campo]-a[campo]).forEach(r=>{ac+=+r[campo]||0;r.part=tot?r[campo]/tot:0;r.acum=tot?ac/tot:0;r.abc=r.acum<=.8+1e-9||r.part>=.8?"A":r.acum<=.95+1e-9?"B":"C"});return rows}
+const DRE_PADRAO={simples:0,ttEnvio:6};let DRE_LOAD=false;
+function dreCarregar(){if(DRE_LOAD)return;DRE_LOAD=true;(async()=>{let d=null;try{const g=await S.db.doc("config/dreMkt").get();d=g&&(g.data?g.data():g)}catch(e){}window.__DRE=Object.assign({},DRE_PADRAO,d||{});try{renderRel()}catch(e){}})()}
+document.addEventListener("change",async e=>{const id=e.target&&e.target.id;if(id!=="dre-simples"&&id!=="dre-ttenvio")return;const C=Object.assign({},window.__DRE||DRE_PADRAO);if(id==="dre-simples")C.simples=+e.target.value||0;else C.ttEnvio=+e.target.value||0;window.__DRE=C;try{await S.db.doc("config/dreMkt").set(C)}catch(x){toast("Não consegui salvar os parâmetros: "+(x.message||x),true)}renderRel()});
 const REL=[
  {id:"periodo",g:"Visão geral",nome:"Vendas por período",desc:"Faturamento, pedidos e ticket médio por dia, semana ou mês, comparando com o período anterior.",agr:true,
   cols:[["per","Período",fT],["n","Pedidos",fQ,1],["fat","Faturamento",fBRL,1],["ticket","Ticket médio",fBRL,1],["desc","Descontos",fBRL,1],["frete","Frete",fBRL,1]],bar:"fat",
   rows(ps){const kf=R.agr==="dia"?p=>dataVenda(p):R.agr==="semana"?p=>{const d=new Date(dataVenda(p)+"T12:00:00");const dw=(d.getDay()+6)%7;return addDays(dataVenda(p),-dw)}:p=>dataVenda(p).slice(0,7);
    const m=agrupa(ps,kf,(o,p)=>{o.n=(o.n||0)+1;o.fat=(o.fat||0)+totalDe(p);o.desc=(o.desc||0)+(+p.desconto||0)+(p.itens||[]).reduce((a,i)=>a+(i.brinde?0:itemBruto(i)-itemTotal(i)),0);o.frete=(o.frete||0)+(+p.frete||0)});
    return[...m].sort((a,b)=>a[0].localeCompare(b[0])).map(([k,o])=>({per:R.agr==="mes"?MESES[+k.slice(5,7)-1]+"/"+k.slice(0,4):R.agr==="semana"?"semana de "+fdy(k):fdy(k),n:o.n,fat:o.fat,ticket:o.fat/o.n,desc:o.desc,frete:o.frete,_k:k}))},keepOrder:true},
+ {id:"mktdre",g:"Visão geral",nome:"Marketplace: do anúncio ao que sobra (DRE)",desc:"Pedidos da Shopee, TikTok Shop e Mercado Livre em cascata: preço de anúncio, descontos, frete, valor das notas, taxas do marketplace, imposto, custo dos produtos e margem. Comissão da Shopee e do TikTok estimada pela tabela vigente de cada canal; Mercado Livre com os valores reais que o Bling informa.",semFil:true,keepOrder:true,semTot:["sh","tt","ml","tot"],
+  cols:[["lin","Linha",fT],["sh","Shopee",fBRL,1],["tt","TikTok Shop",fBRL,1],["ml","Mercado Livre",fBRL,1],["tot","Total",fBRL,1],["pct","% da receita",fP,1]],bar:"tot",
+  rows(ps){const C=window.__DRE||(dreCarregar(),DRE_PADRAO);const k3=["sh","tt","ml"];const z=()=>({sh:0,tt:0,ml:0});
+   const L={anu:z(),desc:z(),prod:z(),fre:z(),rec:z(),com:z(),frep:z(),rep:z(),imp:z(),cmv:z(),mar:z()};const info={n:z(),semCusto:new Set(),mlSemTaxa:0,est:z()};
+   for(const p of ps){if(!vendido(p)||!p.blingId)continue;const o=String(p.origem||"");const c=/shopee/i.test(o)?"sh":/tiktok/i.test(o)?"tt":/mercado/i.test(o)?"ml":null;if(!c)continue;info.n[c]++;
+    const its=(p.itens||[]).filter(i=>!i.brinde);const anu=its.reduce((a,i)=>a+(+i.qtd||0)*(+i.preco||0),0);const desc=(+p.desconto||0)-(+p.outros||0);const prod=anu-desc;const fre=+p.frete||0;const rec=prod+fre;
+    const fat=anu>0?prod/anu:1;let com=0,frep=0;
+    if(c==="ml"){const t=p.taxasMkt;if(t){com=+t.comissao||0;frep=+t.frete||0}else info.mlSemTaxa++}
+    else{for(const i of its){const q=+i.qtd||0;const u=(+i.preco||0)*fat;let f=0;
+      if(c==="sh"){f=u<8?u*.20+u/2:u<80?u*.20+4.5:u<100?u*.14+16:u<200?u*.14+20:u*.14+26}
+      else{f=u<50?u*.10+4:u*.06+6}com+=f*q}
+     if(c==="tt")com+=prod*((+C.ttEnvio||0)/100);frep=fre;info.est[c]+=com}
+    let cmv=0;for(const i of its){const pr=prodBy(i.produtoId);const cu=pr?+pr.custo||0:0;if(!cu)info.semCusto.add(pr?pr.nome:(i.desc||"?"));cmv+=cu*(+i.qtd||0)}
+    const imp=rec*((+C.simples||0)/100);const rep=rec-com-frep;
+    const v={anu,desc:-desc,prod,fre,rec,com:-com,frep:-frep,rep,imp:-imp,cmv:-cmv,mar:rep-imp-cmv};for(const k in v)L[k][c]+=v[k]}
+   window.__DREinfo=info;const recT=k3.reduce((a,k)=>a+L.rec[k],0);
+   const nomes=[["anu","Preço de anúncio"],["desc","(−) Descontos e cupons"],["prod","= Venda de produtos"],["fre","(+) Frete cobrado do cliente"],["rec","= Receita bruta (valor das notas fiscais)"],["com","(−) Comissão e taxas do marketplace"],["frep","(−) Frete repassado ao marketplace"],["rep","= Repasse líquido do marketplace"],["imp","(−) Imposto Simples ("+(+C.simples||0).toLocaleString("pt-BR")+"% sobre a nota)"],["cmv","(−) Custo dos produtos (CMV)"],["mar","= Margem de contribuição (o que sobra)"]];
+   return nomes.map(([k,n])=>{const tot=k3.reduce((a,x)=>a+L[k][x],0);return{lin:n,sh:L[k].sh,tt:L[k].tt,ml:L[k].ml,tot,pct:recT?tot/recT:null,_k:k}})},
+  kpi(D){const C=window.__DRE||DRE_PADRAO;const i=window.__DREinfo||{n:{sh:0,tt:0,ml:0},semCusto:new Set(),mlSemTaxa:0};const g=k=>(D.rows.find(r=>r._k===k)||{}).tot||0;const rec=g("rec");
+   const avisos=[];if(!(+C.simples))avisos.push("Informe a alíquota do Simples para calcular o imposto.");if(i.semCusto.size)avisos.push("Sem custo cadastrado ("+i.semCusto.size+" produto(s)): "+[...i.semCusto].slice(0,8).map(esc).join(", ")+(i.semCusto.size>8?"…":"")+". Preencha o custo em Gestão → Cadastro de produtos para a margem ficar certa.");if(i.mlSemTaxa)avisos.push(i.mlSemTaxa+" pedido(s) do Mercado Livre sem as taxas do Bling (entram sem comissão).");
+   return kpiBox("Receita bruta (notas)",brl.format(rec),(i.n.sh+i.n.tt+i.n.ml)+" pedido(s) · Shopee "+i.n.sh+" · TikTok "+i.n.tt+" · ML "+i.n.ml)+kpiBox("Repasse líquido",brl.format(g("rep")),rec?fP(g("rep")/rec)+" da receita":"")+kpiBox("Margem de contribuição",brl.format(g("mar")),rec?fP(g("mar")/rec)+" da receita":"")+
+    `<div class="kpi" style="flex:1 1 100%"><span class="eyebrow">Parâmetros</span><label class="small" style="display:flex;gap:6px;align-items:center;margin-top:4px">Alíquota do Simples (%) <input id="dre-simples" type="number" step="0.01" min="0" value="${+C.simples||0}" style="width:80px"></label><label class="small" style="display:flex;gap:6px;align-items:center;margin-top:4px">TikTok: programa de envio (%) <input id="dre-ttenvio" type="number" step="0.1" min="0" value="${+C.ttEnvio||0}" style="width:80px"></label><span class="small muted" style="margin-top:4px">Taxas Shopee (CNPJ, desde 01/10/2026): até R$ 79,99 = 20% + R$ 4,50; R$ 80–99,99 = 14% + R$ 16; R$ 100–199,99 = 14% + R$ 20; a partir de R$ 200 = 14% + R$ 26, por item. TikTok (desde 15/07/2026): abaixo de R$ 50 = 10% + R$ 4; a partir de R$ 50 = 6% + R$ 6, por item.</span></div>`+
+    (avisos.length?`<div class="kpi" style="flex:1 1 100%;border-color:#e0a100"><span class="eyebrow">Atenção</span>${avisos.map(a=>`<span class="small">• ${a}</span>`).join("")}</div>`:"")}},
  {id:"produto",g:"Produtos",nome:"Vendas por produto (curva ABC)",desc:"Quantidade, valor, preço médio, desconto e margem de cada produto. Curva A = produtos que somam 80% do faturamento.",cmp:true,
   cols:[["cod","Id",fT],["nome","Produto",fT],["grupo","Grupo",fT],["qtd","Qtd",fQ,1],["valor","Valor",fBRL,1],["pm","Preço médio",fBRL,1],["desc","Desconto",fBRL,1],["margem","Margem",fP,1],["part","Particip.",fP,1],["abc","ABC",fT],["delta","vs anterior",fDelta,1]],bar:"valor",
   rows(ps,ant){const key=x=>x.i.produtoId||("x:"+norm(x.i.desc));const soma=(o,x)=>{o.qtd=(o.qtd||0)+(+x.i.qtd||0);o.valor=(o.valor||0)+x.total;o.desc=(o.desc||0)+(x.i.brinde?0:x.bruto-x.total);o.custo=(o.custo||0)+(x.pr&&+x.pr.custo?x.pr.custo*(+x.i.qtd||0):0);o.temCusto=o.temCusto||!!(x.pr&&+x.pr.custo);o.ref=x};
