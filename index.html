@@ -2856,13 +2856,32 @@ async function blEtiquetasDe(ps,info){const imgs=[],falhas=[];const fila=ps.filt
       if(pi.length)imgs.push({p,imgs:pi});else falhas.push({p,motivo:"formato da etiqueta não reconhecido"})}}
   for(const p of ps.filter(p=>!p.blingId))falhas.push({p,motivo:"pedido sem vínculo com o Bling"});
   return {imgs,falhas}}
+function blEtqMotivo(m){m=String(m||"");if(/não foi encontrado|nao foi encontrado|ainda não disponível/i.test(m))return "etiqueta ainda não gerada no Bling (falta nota fiscal autorizada ou o envio)";return m}
+function blEtqPainel(titulo,linhas){let w=document.getElementById("bl-etq-res");if(w)w.remove();w=document.createElement("div");w.id="bl-etq-res";w.style.cssText="position:fixed;right:16px;bottom:16px;max-width:520px;max-height:60vh;overflow:auto;z-index:9999;background:#fff;color:#111;border:2px solid #d33;border-radius:10px;padding:12px 14px;box-shadow:0 6px 24px rgba(0,0,0,.35);font-size:14px";
+  w.innerHTML='<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:6px"><b>'+esc(titulo)+'</b><button type="button" class="btn sm" id="bl-etq-res-x">Fechar</button></div>'+linhas.map(l=>'<div style="padding:4px 0;border-top:1px solid #eee">'+l+'</div>').join("");document.body.appendChild(w);document.getElementById("bl-etq-res-x").onclick=()=>w.remove()}
+async function blEmitirNotas(lista,info){const erros={};for(let i=0;i<lista.length;i+=3){const lote=lista.slice(i,i+3);if(info)info("Emitindo notas no Bling… "+Math.min(i+3,lista.length)+"/"+lista.length);
+    let r;try{r=await window.SB.functions.invoke("bling",{body:{acao:"emitirNf",ids:lote.map(p=>p.blingId)}})}catch(e){r={error:e}}
+    if(r.error||!r.data||!r.data.notas){let m="falha ao falar com o Bling";try{const c=r.error&&r.error.context;const jj=c&&c.json?await c.json():null;if(jj&&jj.erro)m=jj.erro}catch(e){}for(const p of lote)erros[p.id]=m;continue}
+    for(const p of lote){const n=r.data.notas[String(p.blingId)];if(!n||n.erro)erros[p.id]=(n&&n.erro)||"sem resposta do Bling";else if(n.nf&&n.nf.numero){try{await S.db.doc("pedidos/"+p.id).update({nfNumero:String(n.nf.numero),nfEm:new Date().toISOString()})}catch(e){}}}}
+  return erros}
 async function blEtiquetasImprimir(ps,btn){if(!ps.length)return toast("Marque pelo menos um pedido.",true);const txt=btn?btn.textContent:"";const info=t=>{if(btn)btn.textContent=t};
-  if(btn)btn.disabled=true;try{const {imgs,falhas}=await blEtiquetasDe(ps,info);
-    if(!imgs.length){toast("Nenhuma etiqueta disponível ainda. "+(falhas[0]?("Pedido "+numFmt(falhas[0].p.numero)+": "+falhas[0].motivo):""),true);return}
-    const paginas=imgs.flatMap(x=>x.imgs);
-    await imprimir('<!doctype html><html><head><meta charset="utf-8"><title>Etiquetas</title><style>@page{size:100mm 150mm;margin:0}html,body{margin:0;padding:0}img{display:block;width:100mm;height:150mm;object-fit:contain;break-after:page;page-break-after:always}img:last-child{break-after:auto;page-break-after:auto}</style></head><body>'+paginas.map(s=>'<img src="'+s+'">').join("")+'</body></html>');
-    const now=new Date().toISOString();for(const x of imgs){try{await S.db.doc("pedidos/"+x.p.id).update({etiquetaImpressa:{em:now,por:S.uid||""}})}catch(e){}}
-    if(falhas.length)toast(imgs.length+" etiqueta(s) prontas. Sem etiqueta ainda: "+falhas.map(f=>numFmt(f.p.numero)).join(", ")+" ("+falhas[0].motivo+")",true);else toast(imgs.length+" etiqueta(s) prontas para imprimir na Zebra");
+  if(btn)btn.disabled=true;try{let {imgs,falhas}=await blEtiquetasDe(ps,info);let erroNf={},aguardando=[];
+    const semEt=falhas.filter(f=>f.p.blingId).map(f=>f.p);
+    if(semEt.length&&confirm(semEt.length+" pedido(s) ainda sem etiqueta: "+semEt.map(p=>numFmt(p.numero)).join(", ")+".\n\nO sistema vai EMITIR a nota fiscal desses pedidos no Bling, enviar para a SEFAZ e depois buscar a etiqueta.\n\nAtenção: nota emitida só pode ser cancelada em até 24 horas.\n\nEmitir as notas agora?")){
+      erroNf=await blEmitirNotas(semEt,info);let pend=semEt.filter(p=>!erroNf[p.id]);const tot=pend.length;
+      for(let t=0;t<8&&pend.length;t++){info("Aguardando etiquetas do marketplace… "+(tot-pend.length)+"/"+tot);await new Promise(r=>setTimeout(r,15000));const r2=await blEtiquetasDe(pend,null);imgs.push(...r2.imgs);pend=r2.falhas.map(f=>f.p)}
+      aguardando=pend;falhas=falhas.filter(f=>!f.p.blingId)}
+    else if(semEt.length){aguardando=[];}
+    const ordem=new Map(ps.map((p,k)=>[p.id,k]));imgs.sort((a,b)=>ordem.get(a.p.id)-ordem.get(b.p.id));
+    const linhas=[];
+    for(const p of Object.keys(erroNf).map(id=>ps.find(x=>x.id===id)).filter(Boolean))linhas.push("<b>"+numFmt(p.numero)+"</b> – nota fiscal com erro: "+esc(erroNf[p.id]));
+    for(const p of aguardando)linhas.push("<b>"+numFmt(p.numero)+"</b> – nota autorizada, mas a etiqueta ainda não foi liberada. Clique de novo em Imprimir daqui a alguns minutos.");
+    for(const f of falhas)linhas.push("<b>"+numFmt(f.p.numero)+"</b> – "+esc(blEtqMotivo(f.motivo)));
+    if(imgs.length){const paginas=imgs.flatMap(x=>x.imgs);
+      await imprimir('<!doctype html><html><head><meta charset="utf-8"><title>Etiquetas</title><style>@page{size:100mm 150mm;margin:0}html,body{margin:0;padding:0}img{display:block;width:100mm;height:150mm;object-fit:contain;break-after:page;page-break-after:always}img:last-child{break-after:auto;page-break-after:auto}</style></head><body>'+paginas.map(s=>'<img src="'+s+'">').join("")+'</body></html>');
+      const now=new Date().toISOString();for(const x of imgs){try{await S.db.doc("pedidos/"+x.p.id).update({etiquetaImpressa:{em:now,por:S.uid||""}})}catch(e){}}}
+    if(linhas.length)blEtqPainel((imgs.length?imgs.length+" etiqueta(s) enviadas para impressão. ":"Nenhuma etiqueta impressa. ")+linhas.length+" pedido(s) sem etiqueta:",linhas);
+    else if(imgs.length)toast(imgs.length+" etiqueta(s) prontas para imprimir na Zebra");
     setTimeout(()=>{const w=$("#bl-pastas");if(w)w.outerHTML=blPastasHtml()},1500)}
   catch(e){toast(e.message||String(e),true)}finally{if(btn){btn.disabled=false;btn.textContent=txt}}}
 document.addEventListener("click",e=>{const g=e.target.closest("#bl-pastas-go");if(g){blPastasImprimir(g);return}const eg=e.target.closest("#bl-etq-go");if(eg){const ids=[...document.querySelectorAll(".bl-p-c:checked")].map(c=>c.value);blEtiquetasImprimir(ids.map(i=>S.ped.find(p=>p.id===i)).filter(Boolean),eg);return}const e1=e.target.closest(".bl-etq1");if(e1){const p=S.ped.find(x=>x.id===e1.dataset.id);if(p)blEtiquetasImprimir([p],e1);return}const a=e.target.closest("#bl-p-all");if(a)document.querySelectorAll(".bl-p-c").forEach(c=>c.checked=a.checked)});
