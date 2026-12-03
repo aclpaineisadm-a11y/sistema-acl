@@ -2759,10 +2759,24 @@ async function blRodar(manual,so){if(BL_RUN||!S.db||!window.SB)return;const c=bl
       if(c.modo!=="ligado"){await S.db.doc("blingFila/bl"+id).set(Object.assign(resumo,{status:"teste",motivo:"Modo teste: seria criado assim."}));res.teste++;continue}
       try{const d=await blCriarPedido(o,mkt,itens);if(d){res.criados++;const fe=(S.blf||[]).find(f=>f.blingId===id);if(fe)await S.db.doc("blingFila/"+fe.id).update({status:"criado",pedidoNumero:d.numero,criadoEm:new Date().toISOString()})}}catch(e){res.erros.push(id+": "+e.message)}}
     await blAutoLiberar();
+    if(!so)await blSincCancelados(manual);
     try{await S.db.doc("blingRun/status").set({em:new Date().toISOString(),por:S.uid||"",res})}catch(e){}
     if(manual)toast("Bling: "+res.lidos+" pedido(s) lidos · "+res.criados+" criado(s) · "+res.fila+" na fila · "+res.teste+" em teste"+(res.erros.length?" · "+res.erros.length+" erro(s)":""),!!res.erros.length)}
   catch(e){try{await S.db.doc("blingRun/status").set({em:new Date().toISOString(),por:S.uid||"",erro:String(e.message||e)})}catch(x){}if(manual)toast("Bling: "+(e.message||e),true)}
   finally{BL_RUN=false}}
+/* Varredura: pedido cancelado no Bling/marketplace depois de importado vira cancelado aqui (no máximo 1 vez por hora) */
+async function blSincCancelados(manual){try{
+  let ant=null;try{const g=await S.db.doc("blingRun/cancelados").get();ant=g&&(g.data?g.data():g)}catch(e){}
+  if(!manual&&ant&&ant.em&&Date.now()-new Date(ant.em).getTime()<60*60000)return 0;
+  const porId=new Map(S.ped.filter(p=>p.blingId&&p.status!=="cancelado").map(p=>[String(p.blingId),p]));
+  const canc=[];if(porId.size){const ini=addDays(today(),-90);
+    for(let pg=1;pg<=20;pg++){const r=await blCall({acao:"pedidos",dataInicial:ini,dataFinal:today(),idsSituacoes:[12],pagina:pg,limite:100});const L=(r.dados&&r.dados.data)||[];
+      for(const o of L){if(!o.situacao||String(o.situacao.id)!=="12")continue;const p=porId.get(String(o.id));if(p)canc.push(p)}if(L.length<100)break}}
+  const feitos=[];for(const p of canc){try{await salvar(p,{status:"cancelado",canceladoNoBling:new Date().toISOString()},"vendas","cancelado","Cancelado no Bling/marketplace (varredura automática)");await estornarEstoque(p).catch(()=>{});try{await sincReceber(p.id,Object.assign({},p,{status:"cancelado"}))}catch(e){}feitos.push(String(p.numero))}catch(e){}}
+  const hist=((ant&&ant.historico)||[]).concat(feitos.map(n=>({n,em:new Date().toISOString()}))).slice(-300);
+  await S.db.doc("blingRun/cancelados").set({em:new Date().toISOString(),por:S.uid||"",ultimos:feitos,historico:hist});
+  if(feitos.length)toast("Bling: "+feitos.length+" pedido(s) cancelado(s) no marketplace foram cancelados aqui também: "+feitos.map(n=>numFmt(n)).join(", "));
+  return feitos.length}catch(e){return 0}}
 async function blAutoLiberar(){for(const p of S.ped.filter(x=>x.blingId&&!liberado(x)&&x.status==="aguardando")){try{if(liberacao(p).every(x=>x.ok))await salvar(p,{liberado:{ok:true,em:new Date().toISOString(),por:"bling"},status:"producao"},"pcp","liberado","liberado automaticamente: pedido de marketplace pago e com material")}catch(e){}}}
 /* tela Gestão → Integração Bling */
 async function renderBling(forca){const box=$("#bl-box");if(!box)return;const c=blCfg();let st=S.blSt&&!forca&&Date.now()-S.blSt.t<60000?S.blSt.v:null;if(!st){try{st=await blCall({acao:"status"})}catch(e){st={erro:e.message}}S.blSt={t:Date.now(),v:st}}
