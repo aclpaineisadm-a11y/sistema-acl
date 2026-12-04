@@ -2938,7 +2938,7 @@ function blFichaImgs(p){const W=812,H=1218;
     s=28;F(c,s,false);while(c.measureText(comp).width>lw&&s>18){s-=2;F(c,s,false)}c.fillText(comp,22,162);if(p.prazo){F(c,26,false);c.fillText("Prazo: "+fd(p.prazo),22,202)}
     c.fillRect(22,244,W-44,4);let y=TOPO;
     for(const m of pg){F(c,sz,true);for(const l of m.a){c.fillText(l,28,y);y+=Math.round(sz*1.18)}F(c,Math.round(sz*.72),false);for(const l of m.b){c.fillText(l,28,y);y+=Math.round(sz*.72*1.2)}F(c,Math.round(sz*.8),true);for(const l of m.k){c.fillText(l,28,y);y+=Math.round(sz*.8*1.2)}y+=Math.round(sz*.45)}
-    c.fillRect(0,H-64,W,64);c.fillStyle="#fff";F(c,34,true);c.textAlign="center";c.fillText(ix<tot-1?"▼  CONTINUA NA PRÓXIMA FICHA  ▼":"▼  ETIQUETA DE ENVIO LOGO ABAIXO  ▼",W/2,H-48);c.textAlign="left";
+    c.fillRect(0,H-64,W,64);c.fillStyle="#fff";F(c,34,true);c.textAlign="center";c.fillText(ix<tot-1?"▲  CONTINUA NA FICHA DE CIMA  ▲":"▲  A ETIQUETA DESTE PEDIDO É A DE CIMA  ▲",W/2,H-48);c.textAlign="left";
     return cv.toDataURL("image/png")})}
 document.addEventListener("change",e=>{if(e.target&&e.target.id==="bl-etq-ficha"){try{localStorage.setItem("acl_etq_ficha",e.target.checked?"1":"0")}catch(x){}}});
 async function blEtiquetasImprimir(ps,btn){if(!ps.length)return toast("Marque pelo menos um pedido.",true);const txt=btn?btn.textContent:"";const info=t=>{if(btn)btn.textContent=t};
