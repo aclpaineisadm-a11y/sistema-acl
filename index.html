@@ -2886,7 +2886,7 @@ let BL_PDFJS=null;async function blPdfImgs(b64){if(!BL_PDFJS){BL_PDFJS=await imp
   const pgs=[];for(let i=1;i<=doc.numPages;i++){const pg=await doc.getPage(i);const v=pg.getViewport({scale:1});pgs.push({pg,w:v.width,h:v.height})}
   const temPaisagem=pgs.some(x=>x.w>x.h&&x.w>700);
   for(const {pg,w,h} of pgs){const a4retrato=h>w&&w>500;if(temPaisagem&&a4retrato)continue;
-    const vp=pg.getViewport({scale:203/72});const cv=document.createElement("canvas");cv.width=Math.round(vp.width);cv.height=Math.round(vp.height);const cx=cv.getContext("2d");cx.fillStyle="#fff";cx.fillRect(0,0,cv.width,cv.height);await pg.render({canvasContext:cx,viewport:vp}).promise;
+    const vp=pg.getViewport({scale:203/72});const cv=document.createElement("canvas");cv.width=Math.round(vp.width);cv.height=Math.round(vp.height);const cx=cv.getContext("2d");cx.fillStyle="#fff";cx.fillRect(0,0,cv.width,cv.height);await pg.render({canvasContext:cx,viewport:vp,intent:"print"}).promise;
     if(!(w>h&&w>700)){out.push(cv.toDataURL("image/png"));continue}
     const W=cv.width,H=cv.height,px=cx.getImageData(0,0,W,H).data;
     const tinta=(x,y)=>{const k=(y*W+x)*4;return px[k]+px[k+1]+px[k+2]<600};const col=new Uint8Array(W);for(let x=0;x<W;x++)for(let y=0;y<H;y+=2)if(tinta(x,y)){col[x]=1;break}
