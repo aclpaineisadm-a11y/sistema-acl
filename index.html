@@ -2741,9 +2741,9 @@ async function blCriarPedido(o,mkt,itens){const c=blCfg();const now=new Date().t
   const ref=S.db.doc("pedidos/bl"+o.id);const ja=await ref.get().catch(()=>null);if(ja&&ja.exists)return null;await ref.set(d);
   setTimeout(async()=>{try{const outro=S.ped.find(x=>x.id!=="bl"+o.id&&String(x.numero)===String(d.numero)&&String(x.criadoEm||"")<=String(d.criadoEm));if(outro){const nn=String(parseInt(nextNum(),10));await S.db.doc("pedidos/bl"+o.id).update({numero:nn})}}catch(e){}},3000);
   return d}
-async function blRodar(manual,so){if(BL_RUN||!S.db||!window.SB)return;const c=blCfg();if(!manual&&(!c.modo||c.modo==="desligado"))return;if(!blPodeRodar())return;
+async function blRodar(manual,so){if((BL_RUN&&Date.now()-(window.BL_RUN_T||0)<10*60000)||!S.db||!window.SB)return;const c=blCfg();if(!manual&&(!c.modo||c.modo==="desligado"))return;if(!blPodeRodar())return;
   if(!manual){try{const g=await S.db.doc("blingRun/status").get();const d=g&&(g.data?g.data():g);if(d&&d.em&&Date.now()-new Date(d.em).getTime()<4*60000)return}catch(e){}}
-  BL_RUN=true;const res={lidos:0,novos:0,criados:0,fila:0,teste:0,erros:[]};
+  BL_RUN=true;window.BL_RUN_T=Date.now();const res={lidos:0,novos:0,criados:0,fila:0,teste:0,erros:[]};
   try{try{await S.db.doc("blingRun/status").set({em:new Date().toISOString(),por:S.uid||""})}catch(e){}await blDepara();
     const desde=String(c.desde||"2026-12-01T00:00");const dIni=desde.slice(0,10);const hoje=today();const lista=[];
     if(so)lista.push(...so.map(id=>({id:String(id)})));else for(let pg=1;pg<=20;pg++){const r=await blCall({acao:"pedidos",dataInicial:dIni,dataFinal:hoje,pagina:pg,limite:100});const L=(r.dados&&r.dados.data)||[];lista.push(...L);if(L.length<100)break}
@@ -2796,8 +2796,8 @@ async function blSincEtiquetas(manual){try{
   const fila=S.ped.filter(p=>p.blingId&&p.status!=="cancelado"&&!(p.etiquetaImpressa&&p.etiquetaImpressa.em)&&!(p.etqStatus&&p.etqStatus.pronta)).sort((a,b)=>(+a.numero||0)-(+b.numero||0)).slice(0,200);
   let prontas=0;const now=new Date().toISOString();
   for(let i=0;i<fila.length;i+=8){const lote0=fila.slice(i,i+8);if(manual&&typeof manual==="function")manual("Conferindo no Bling… "+Math.min(i+8,fila.length)+"/"+fila.length);
-    const comNf=[];await Promise.all(lote0.map(async p=>{try{const q=await window.SB.functions.invoke("bling",{body:{acao:"pedido",id:p.blingId}});const dd=q&&q.data&&q.data.dados&&q.data.dados.data;if(dd&&dd.notaFiscal&&dd.notaFiscal.id)comNf.push(p);else if(dd){try{await S.db.doc("pedidos/"+p.id).update({etqStatus:{pronta:false,semNota:true,em:now}})}catch(x){}}}catch(e){comNf.push(p)}}));
-    const lote=comNf;if(!lote.length)continue;let et={};try{const r=await window.SB.functions.invoke("bling",{body:{acao:"etiquetaZpl",ids:lote.map(p=>p.blingId)}});et=(r.data&&r.data.etiquetas)||{}}catch(e){continue}
+    const comNf=[];await Promise.all(lote0.map(async p=>{try{const q=await blComPrazo(window.SB.functions.invoke("bling",{body:{acao:"pedido",id:p.blingId}}),20000);const dd=q&&q.data&&q.data.dados&&q.data.dados.data;if(dd&&dd.notaFiscal&&dd.notaFiscal.id)comNf.push(p);else if(dd){try{await S.db.doc("pedidos/"+p.id).update({etqStatus:{pronta:false,semNota:true,em:now}})}catch(x){}}}catch(e){comNf.push(p)}}));
+    const lote=comNf;if(!lote.length)continue;let et={};try{const r=await blComPrazo(window.SB.functions.invoke("bling",{body:{acao:"etiquetaZpl",ids:lote.map(p=>p.blingId)}}),90000);et=(r.data&&r.data.etiquetas)||{}}catch(e){continue}
     for(const p of lote){const e=et[String(p.blingId)];if(!e)continue;const pronta=!e.erro&&!!(e.arquivos&&e.arquivos.length);if(pronta)prontas++;try{await S.db.doc("pedidos/"+p.id).update({etqStatus:{pronta,em:now}})}catch(x){}}}
   await S.db.doc("blingRun/etiquetas").set({em:now,por:S.uid||"",conferidos:fila.length,prontas});
   if(manual&&fila.length)toast("Etiquetas: "+prontas+" pedido(s) novo(s) pronto(s) para imprimir");
@@ -2808,7 +2808,7 @@ async function blAutoLiberar(){for(const p of S.ped.filter(x=>x.blingId&&!libera
 function blAlertaAtualiza(){const el=$("#bl-alerta");if(!el)return;const L=(S.blf||[]).filter(f=>f.status==="pendente");
   const T=(S.ped||[]).filter(p=>p.tiktokSemEnd&&p.status!=="cancelado"&&!(p.etiquetaImpressa&&p.etiquetaImpressa.em)).sort((a,b)=>(+a.numero||0)-(+b.numero||0));
   if(!S.isAdmin||(!L.length&&!T.length)){el.hidden=true;el.innerHTML="";return}
-  const ex=L.slice(0,3).map(f=>esc((f.comprador||"?")+" · "+(f.mkt||f.loja||"")+(f.falta?" · "+String(Array.isArray(f.falta)?f.falta.join(", "):f.falta).slice(0,40):""))).join("<br>");
+  const ex=L.slice(0,3).map(f=>esc((f.comprador||"?")+" · "+(f.mkt||f.loja||"")+(f.falta?" · "+String(Array.isArray(f.falta)?f.falta.map(x=>x&&typeof x==="object"?(x.codigo||x.descricao||""):x).join(", "):f.falta).slice(0,40):""))).join("<br>");
   const bloco1=L.length?'<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px">⚠️ '+L.length+' pedido(s) do marketplace parado(s): produto não identificado. Eles não entram nas pastas nem na produção até você ligar o produto.<div style="font-weight:400;margin-top:4px;font-size:14px">'+ex+(L.length>3?"<br>e mais "+(L.length-3)+"…":"")+'</div></div><button type="button" class="btn danger" id="bl-alerta-go">Resolver agora</button></div>':"";
   const bloco2=T.length?'<div style="'+(L.length?"margin-top:10px;padding-top:10px;border-top:1px solid #e3a3a3":"")+'">⚠️ '+T.length+' pedido(s) do TikTok chegaram SEM ENDEREÇO: quase sempre foram cancelados no TikTok. <u>Não emita nota</u> antes de conferir no TikTok.<div style="font-weight:400;margin-top:4px;font-size:14px">'+T.slice(0,12).map(p=>esc(numFmt(p.numero)+" (Bling "+(p.tiktokSemEnd.bling||"?")+(p.tiktokSemEnd.loja?" · TikTok "+p.tiktokSemEnd.loja:"")+")")).join("<br>")+(T.length>12?"<br>e mais "+(T.length-12)+"…":"")+'</div></div>':"";
   el.hidden=false;el.innerHTML=bloco1+bloco2;
@@ -2924,6 +2924,8 @@ function zbAjudaHtml(err){return '<div style="max-width:560px;line-height:1.5"><
 async function blEtiquetasDe(ps,info){const imgs=[],falhas=[];const fila=ps.filter(p=>p.blingId);const N=6;
   for(let i=0;i<fila.length;i+=N){const lote=fila.slice(i,i+N);if(info)info("Buscando etiquetas no Bling… "+Math.min(i+N,fila.length)+"/"+fila.length);
     let et={};for(let t=0;t<2;t++){let r;try{r=await blComPrazo(window.SB.functions.invoke("bling",{body:{acao:"etiquetaZpl",ids:lote.map(p=>p.blingId)}}),90000)}catch(e){r={error:e}}if(r&&r.data&&r.data.etiquetas){et=r.data.etiquetas;break}await new Promise(z=>setTimeout(z,2000))}
+    const blRede=m=>/error sending|connection|closed|timed? ?out|tempo esgotado|reset|SendRequest|n[aã]o respondeu|\b50[234]\b/i.test(String(m||""));
+    for(const p of lote){const k=String(p.blingId);if(et[k]&&!(et[k].erro&&blRede(et[k].erro)))continue;for(let t=0;t<2;t++){await new Promise(z=>setTimeout(z,1500));try{const r1=await blComPrazo(window.SB.functions.invoke("bling",{body:{acao:"etiquetaZpl",ids:[p.blingId]}}),60000);const e1=r1&&r1.data&&r1.data.etiquetas&&r1.data.etiquetas[k];if(e1){et[k]=e1;if(!(e1.erro&&blRede(e1.erro)))break}}catch(x){}}}
     for(const p of lote){try{const e=et[String(p.blingId)];if(!e||e.erro||!e.arquivos||!e.arquivos.length){falhas.push({p,motivo:(e&&e.erro)||"o Bling não respondeu (tente de novo)"});continue}
       let pi=[];const zs=e.arquivos.filter(a=>a.tipo==="zpl"),pdfs=e.arquivos.filter(a=>a.tipo==="pdf");
       for(const a of zs){try{pi.push(...await blZplImgs(a.conteudo))}catch(err){}}
@@ -2932,7 +2934,7 @@ async function blEtiquetasDe(ps,info){const imgs=[],falhas=[];const fila=ps.filt
       if(pi.length)imgs.push({p,imgs:pi,zpl:(zs.length&&pi.length)?zs.map(a=>a.conteudo).join("\n"):null});else falhas.push({p,motivo:"formato da etiqueta não reconhecido"})}catch(err){falhas.push({p,motivo:"erro ao montar a etiqueta"})}}}
   for(const p of ps.filter(p=>!p.blingId))falhas.push({p,motivo:"pedido sem vínculo com o Bling"});
   return {imgs,falhas}}
-function blEtqMotivo(m){m=String(m||"");if(/não foi encontrado|nao foi encontrado|ainda não disponível/i.test(m))return "etiqueta ainda não gerada no Bling (falta nota fiscal autorizada ou o envio)";return m}
+function blEtqMotivo(m){m=String(m||"");if(/error sending|connection|closed|timed? ?out|SendRequest|n[aã]o respondeu|tempo esgotado/i.test(m))return "falha de conexão com o Bling ao baixar a etiqueta (o sistema já tentou 3 vezes). Marque só este pedido e mande imprimir de novo.";if(/não foi encontrado|nao foi encontrado|ainda não disponível/i.test(m))return "etiqueta ainda não gerada no Bling (falta nota fiscal autorizada ou o envio)";return m}
 function blEtqPainel(titulo,linhas){let w=document.getElementById("bl-etq-res");if(w)w.remove();w=document.createElement("div");w.id="bl-etq-res";w.style.cssText="position:fixed;right:16px;bottom:16px;max-width:520px;max-height:60vh;overflow:auto;z-index:9999;background:#fff;color:#111;border:2px solid #d33;border-radius:10px;padding:12px 14px;box-shadow:0 6px 24px rgba(0,0,0,.35);font-size:14px";
   w.innerHTML='<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:6px"><b>'+esc(titulo)+'</b><button type="button" class="btn sm" id="bl-etq-res-x">Fechar</button></div>'+linhas.map(l=>'<div style="padding:4px 0;border-top:1px solid #eee">'+l+'</div>').join("");document.body.appendChild(w);document.getElementById("bl-etq-res-x").onclick=()=>w.remove()}
 async function blEmitirNotas(lista,info){const erros={};for(let i=0;i<lista.length;i+=3){const lote=lista.slice(i,i+3);if(info)info("Emitindo notas no Bling… "+Math.min(i+3,lista.length)+"/"+lista.length);
