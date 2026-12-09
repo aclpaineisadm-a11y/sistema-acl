@@ -2796,7 +2796,7 @@ async function blSincEtiquetas(manual){try{
   const fila=S.ped.filter(p=>p.blingId&&p.status!=="cancelado"&&!(p.etiquetaImpressa&&p.etiquetaImpressa.em)&&!(p.etqStatus&&p.etqStatus.pronta)).sort((a,b)=>(+a.numero||0)-(+b.numero||0)).slice(0,200);
   let prontas=0;const now=new Date().toISOString();
   for(let i=0;i<fila.length;i+=8){const lote0=fila.slice(i,i+8);if(manual&&typeof manual==="function")manual("Conferindo no Bling… "+Math.min(i+8,fila.length)+"/"+fila.length);
-    const comNf=[];await Promise.all(lote0.map(async p=>{try{const q=await blComPrazo(window.SB.functions.invoke("bling",{body:{acao:"pedido",id:p.blingId}}),20000);const dd=q&&q.data&&q.data.dados&&q.data.dados.data;if(dd&&dd.notaFiscal&&dd.notaFiscal.id)comNf.push(p);else if(dd){try{await S.db.doc("pedidos/"+p.id).update({etqStatus:{pronta:false,semNota:true,em:now}})}catch(x){}}}catch(e){comNf.push(p)}}));
+    const comNf=[];await Promise.all(lote0.map(async p=>{try{const q=await blComPrazo(window.SB.functions.invoke("bling",{body:{acao:"pedido",id:p.blingId}}),20000);const dd=q&&q.data&&q.data.dados&&q.data.dados.data;const rast=dd&&((dd.transporte&&dd.transporte.volumes)||[]).some(v=>v&&v.codigoRastreamento);if(dd&&dd.notaFiscal&&dd.notaFiscal.id&&(rast||dd.loja&&String(dd.loja.id)==="205947106"))comNf.push(p);else if(dd){try{await S.db.doc("pedidos/"+p.id).update({etqStatus:{pronta:false,semNota:!(dd.notaFiscal&&dd.notaFiscal.id),semRastreio:!!(dd.notaFiscal&&dd.notaFiscal.id),em:now}})}catch(x){}}}catch(e){comNf.push(p)}}));
     const lote=comNf;if(!lote.length)continue;let et={};try{const r=await blComPrazo(window.SB.functions.invoke("bling",{body:{acao:"etiquetaZpl",ids:lote.map(p=>p.blingId)}}),90000);et=(r.data&&r.data.etiquetas)||{}}catch(e){continue}
     for(const p of lote){const e=et[String(p.blingId)];if(!e)continue;const pronta=!e.erro&&!!(e.arquivos&&e.arquivos.length);if(pronta)prontas++;try{await S.db.doc("pedidos/"+p.id).update({etqStatus:{pronta,em:now}})}catch(x){}}}
   await S.db.doc("blingRun/etiquetas").set({em:now,por:S.uid||"",conferidos:fila.length,prontas});
@@ -2823,7 +2823,7 @@ async function renderBling(forca){const box=$("#bl-box");if(!box)return;const c=
       ${st&&st.erro?`<div class="banner" style="display:block">${esc(st.erro)}</div>`:""}
       <div>Client ID e Secret no Supabase: <b>${st&&st.secrets?"✅ configurados":"❌ faltando"}</b></div>
       <div>Bling autorizado: <b>${st&&st.conectado?"✅ sim"+(st.autorizadoEm?" ("+fdh(st.autorizadoEm)+")":""):"❌ ainda não"}</b></div>
-      ${st&&st.erro&&st.conectado?"":""}${S.isAdmin?`<button class="btn primary" id="bl-aut" style="align-self:flex-start" ${st&&st.secrets?"":"disabled"}>${st&&st.conectado?"Autorizar de novo":"Autorizar Bling"}</button>`:""}
+      ${st&&st.erro&&st.conectado?"":""}${S.isAdmin?`<button class="btn primary" id="bl-aut" style="align-self:flex-start">${st&&st.conectado?"Autorizar de novo":"Autorizar Bling"}</button>`:""}
     </div></div>
     <div class="panel"><div class="panel-h"><h3>Funcionamento</h3></div><div class="panel-b" style="display:flex;flex-direction:column;gap:10px">
       <label class="f">Situação<select id="bl-modo" ${S.isAdmin?"":"disabled"}><option value="desligado" ${!c.modo||c.modo==="desligado"?"selected":""}>Desligada</option><option value="teste" ${c.modo==="teste"?"selected":""}>Só teste (mostra o que criaria, não cria)</option><option value="ligado" ${c.modo==="ligado"?"selected":""}>Ligada: cria os pedidos sozinha</option></select></label>
