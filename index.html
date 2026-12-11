@@ -4658,6 +4658,17 @@ derive();renderAll();
 })();
 })();
 </script>
+<script>
+/* Aviso vermelho: Bling desconectado (pedidos novos param de entrar) */
+(function(){var desde=null;function hm(t){var h=new Date(t);return String(h.getHours()).padStart(2,"0")+":"+String(h.getMinutes()).padStart(2,"0")}
+function chk(){if(!window.SB||!window.SB.functions||document.hidden)return;window.SB.functions.invoke("bling",{body:{acao:"status"}}).then(function(r){if(!r||r.error||!r.data)return;var d=r.data,b=document.getElementById("bl-desc");
+var ruim=d.secrets!==false&&(!d.conectado||!!d.erro||d.valido===false);
+if(!ruim){desde=null;if(b)b.remove();return}
+if(!desde)desde=Date.now();
+if(!b){b=document.createElement("div");b.id="bl-desc";b.title="Abrir Integração Bling";b.style.cssText="position:fixed;top:0;left:0;right:0;z-index:99999;background:#c62828;color:#fff;padding:10px 14px;font:600 15px system-ui,sans-serif;text-align:center;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.35)";b.onclick=function(){try{window.ACL.go("bling")}catch(e){}};document.body.appendChild(b)}
+b.textContent="⚠️ Bling desconectado desde "+hm(desde)+" — pedidos novos NÃO estão entrando. Clique aqui e depois em Autorizar."}).catch(function(){})}
+setTimeout(chk,8000);setInterval(chk,5*60000);document.addEventListener("visibilitychange",function(){if(!document.hidden)chk()})})();
+</script>
 
 </body>
 </html>
