@@ -1049,7 +1049,7 @@ function findPed(q){q=String(q||"").trim().toUpperCase();{const m=q.match(/NUM=(
 let raf=0;function schedule(){if(raf)return;raf=requestAnimationFrame(()=>{raf=0;renderAll()})}
 function renderAll(){const late=S.ped.filter(atrasado).length;const b=$("#b-late");b.hidden=!late;b.textContent=late;
   const ov=S.orc.filter(o=>o.status==="aberto"&&o.validade&&o.validade<today()).length;const bo=$("#b-orc");bo.hidden=!ov;bo.textContent=ov;
-  calcEstoque();aplicarBadgesSetor();renderRel();renderVend();renderCompras();renderNovoUlt();renderFin();renderVPainel();renderOrc();renderCli();renderCat();renderGestProd();renderVerif();renderAna();renderQuadro();renderEstacao();renderTerc();renderPedidos();renderInd();renderQual();renderIdeias();renderNotasEnt();
+  calcEstoque();aplicarBadgesSetor();renderRel();renderVend();renderCompras();renderNovoUlt();renderFin();renderVPainel();renderOrc();renderCli();renderCat();renderGestProd();renderVerif();renderAna();renderQuadro();renderEstacao();renderTerc();renderPedidos();renderInd();renderQual();renderIdeias();renderNotasEnt();try{vgBadge()}catch(e){}
   if(S.modal&&S.modal.live&&$("#sheet").className==="sheet"&&!$("#modal").hidden)S.modal.live();resolveNames()}
 
 /* ===== VENDAS ===== */
@@ -2814,6 +2814,134 @@ async function blSincEtiquetas(manual){try{
   return prontas}catch(e){return 0}}
 async function blAutoLiberar(){for(const p of S.ped.filter(x=>x.blingId&&!liberado(x)&&x.status==="aguardando")){try{if(liberacao(p).every(x=>x.ok))await salvar(p,{liberado:{ok:true,em:new Date().toISOString(),por:"bling"},status:"producao"},"pcp","liberado","liberado automaticamente: pedido de marketplace pago e com material")}catch(e){}}}
 /* tela Gestão → Integração Bling */
+/* ===== VIGIA: alertas de etapas esquecidas, prazos e prejuízos ===== */
+const VG_PADRAO={aprovCliente:24,pagamento:24,arte:48,material:24,etiquetas:24,liberar:8,parado:48,espera:24,terc:168,embalado:48,mktSemEtq:24,mktSemBaixa:72,problema:48,reposRep:3,orcResp:72};
+const VG_NOMES={aprovCliente:"Vendas: cliente aprovar o pedido",pagamento:"Financeiro: confirmar o pagamento",arte:"Desenvolvimento: arte aprovada pelo cliente",material:"PCP: conferir / separar o material",etiquetas:"PCP: fichas e etiquetas separadas",liberar:"PCP: liberar depois de tudo pronto",parado:"Pedido parado dentro do mesmo setor",espera:"Pedido esperando entrar no próximo setor",terc:"Terceirizado sem retorno",embalado:"Embalado esperando coleta / envio",mktSemEtq:"Marketplace sem etiqueta impressa",mktSemBaixa:"Marketplace impresso sem baixa (Enviado)",problema:"Problema de qualidade sem solução",reposRep:"Reposições do mesmo item (quantas em 30 dias)",orcResp:"Vendas: dar retorno do orçamento ao cliente"};
+let VG_CFG=Object.assign({},VG_PADRAO),VG_CFG_OK=false,VG_CACHE=null,VG_T=0;
+async function vgCarregaCfg(){if(VG_CFG_OK||!S.db)return;VG_CFG_OK=true;try{const g=await S.db.doc("config/vigia").get();const d=g&&(g.data?g.data():g);if(d&&d.horas)VG_CFG=Object.assign({},VG_PADRAO,d.horas);VG_CACHE=null;vgBadge()}catch(e){}}
+const vgH=t=>t?(Date.now()-new Date(t).getTime())/36e5:0;
+function vgDur(h){h=Math.max(0,h);if(h<1)return Math.round(h*60)+" min";if(h<48)return Math.round(h)+"h";const d=Math.floor(h/24),r=Math.round(h%24);return d+" dias"+(r?" e "+r+"h":"")}
+function vgUteis(prazo){const t=today();if(prazo===t)return 0;let n=0,d=t;const fwd=prazo>t;for(let k=0;k<400&&d!==prazo;k++){d=addDays(d,fwd?1:-1);const w=new Date(d+"T12:00:00").getDay();if(w!==0&&w!==6)n+=fwd?1:-1}return n}
+const vgUlt=(p,a)=>{let em=null;trilha(p).forEach(t=>{if(t.a===a)em=t.em});return em};
+const esc0=v=>String(v==null?"":v);
+const vgBase=p=>p.aprovadoEm||p.criadoEm;
+const VG_QUEM={vendas:["vendas"],financeiro:["financeiro"],desenv:["desenv"],pcp:["pcp","almox"],fabrica:["pcp","fabrica"],expedicao:["pcp","nf"],qualidade:["pcp"],gestao:[]};
+const VG_AREA={vendas:"Vendas",financeiro:"Financeiro",desenv:"Desenvolvimento",pcp:"PCP",fabrica:"Produção",expedicao:"Expedição",qualidade:"Qualidade",gestao:"Gestão",mkt:"Marketplace"};
+function vgCalc(){
+  const C=VG_CFG,A=[];const add=(nivel,area,titulo,det,extra)=>A.push(Object.assign({nivel,area,titulo,det,quem:VG_QUEM[area]||[]},extra||{}));
+  const ativos=(S.ped||[]).filter(p=>p.status!=="enviado"&&p.status!=="cancelado"&&p.fase!=="orcamento");
+  const mkt=[],prop=[];ativos.forEach(p=>(NFE_MKT.includes(p.origem)?mkt:prop).push(p));
+  const nv=(h,lim)=>h>=lim*2?"crit":"alto";
+  /* 1. etapas esquecidas (pedidos próprios) */
+  prop.forEach(p=>{const n=numFmt(p.numero),cli=(p.cliente||"").slice(0,40);const ped={pedidoId:p.id,pedido:n,cliente:cli};
+    if(!liberado(p)){const base=vgBase(p);
+      liberacao(p).forEach(it=>{if(it.ok)return;const k=it.k;const lim=C[k];if(!lim)return;const h=vgH(base);if(h<lim)return;
+        const area={pagamento:"financeiro",aprovCliente:"vendas",arte:"desenv",material:"pcp",etiquetas:"pcp"}[k];
+        add(nv(h,lim),area,{pagamento:"Pagamento não confirmado",aprovCliente:"Cliente ainda não aprovou o pedido",arte:"Arte sem aprovação do cliente",material:it.falta?"Falta material para o pedido":"Material não conferido",etiquetas:"Fichas / etiquetas não separadas"}[k],"Pedido "+n+" · "+cli+" · esperando há "+vgDur(h)+" (limite "+vgDur(lim)+")",Object.assign({k,h},ped))});
+      if(liberacao(p).every(i=>i.ok)){const ult=["pagamento","arte","aprovCliente","material","etiquetas"].map(a=>vgUlt(p,a)).filter(Boolean).sort().pop()||base;const h=vgH(ult);
+        if(h>=C.liberar)add(nv(h,C.liberar),"pcp","Pedido pronto para liberar e não liberado","Pedido "+n+" · "+cli+" · tudo conferido há "+vgDur(h)+" e ainda não foi para a produção",Object.assign({k:"liberar",h},ped))}
+    }else if(!(p.embalado&&p.embalado.ok)){
+      const rota=rotaDe(p);let ant=vgUlt(p,"liberado");
+      for(const s of rota){const e=estado(p,s);if(e.st==="concluido"){ant=e.em;continue}
+        const nm=(SET[s]||{nome:s}).nome;
+        if(e.st==="andamento"){const h=vgH(e.em);if(h>=C.parado)add(nv(h,C.parado),"fabrica","Pedido parado em "+nm,"Pedido "+n+" · "+cli+" · está em "+nm+" há "+vgDur(h),Object.assign({k:"parado",h,setor:s},ped))}
+        else if(e.st==="externo"){const h=vgH(e.em);if(h>=C.terc)add(nv(h,C.terc),"pcp","Terceirizado sem retorno","Pedido "+n+" · "+cli+" · saiu de "+nm+" para o terceirizado há "+vgDur(h),Object.assign({k:"terc",h},ped))}
+        else{const h=vgH(ant);if(ant&&h>=C.espera)add(nv(h,C.espera),"fabrica","Pedido esperando entrar em "+nm,"Pedido "+n+" · "+cli+" · liberado para "+nm+" há "+vgDur(h)+" e ninguém leu a entrada",Object.assign({k:"espera",h,setor:s},ped))}
+        break}
+    }else{const h=vgH(p.embalado.em);if(h>=C.embalado)add(nv(h,C.embalado),"expedicao","Embalado e não enviado","Pedido "+n+" · "+cli+" · embalado há "+vgDur(h)+" e ainda sem saída",Object.assign({k:"embalado",h},ped))}
+    /* 2. prazo */
+    if(p.prazo&&!aguardaArte(p)){const u=vgUteis(p.prazo);let t=null,nivel=null;
+      if(u<0){t="Pedido atrasado";nivel="crit"}else if(u===0){t="Pedido tem que sair HOJE";nivel="crit"}else if(u===1){t="Pedido sai amanhã";nivel="alto"}else if(u===2){t="Pedido sai em 2 dias úteis";nivel="aviso"}
+      if(t)add(nivel,"pcp",t,"Pedido "+n+" · "+cli+" · prazo "+fd(p.prazo)+(u<0?" ("+(-u)+" dia(s) útil(eis) de atraso)":"")+" · "+statusTxt(p),Object.assign({k:"prazo",u},ped))}
+  });
+  /* 1b. orçamentos sem resposta */
+  (S.orc||[]).filter(o=>o.status==="aberto"&&!o.excluido).forEach(o=>{const h=vgH(o.criadoEm);const venc=o.validade&&o.validade<today();if(h<C.orcResp&&!venc)return;
+    const val=+o.valor||+totalDe(o)||0;add(venc||h>=C.orcResp*2?"crit":"alto","vendas",venc?"Orçamento vencido sem resposta":"Orçamento sem retorno do cliente","Orçamento "+esc0(o.orcNumero||o.numero)+" · "+(o.cliente||"").slice(0,40)+(val?" · "+brl.format(val):"")+" · passado há "+vgDur(h)+(venc?" · validade "+fd(o.validade)+" vencida":"")+". Ligar para o cliente e marcar como aprovado ou perdido.",{k:"orcResp",h,orcId:o.id,vendedor:o.vendedor||""})});
+  /* 3. marketplace (agrupado) */
+  const semEtq=mkt.filter(p=>!(p.etiquetaImpressa&&p.etiquetaImpressa.em)&&vgH(p.criadoEm)>=C.mktSemEtq);
+  if(semEtq.length){const sn=semEtq.filter(p=>p.etqStatus&&p.etqStatus.semNota).length,sr=semEtq.filter(p=>p.etqStatus&&p.etqStatus.semRastreio).length;
+    add(semEtq.length>=10?"crit":"alto","mkt",semEtq.length+" pedido(s) de marketplace há mais de "+vgDur(C.mktSemEtq)+" sem etiqueta","Sem nota: "+sn+" · sem rastreio: "+sr+" · outros: "+(semEtq.length-sn-sr)+". Emitir/enviar as notas no Bling e clicar em Atualizar prontas.",{k:"mktSemEtq",lista:semEtq.slice(0,60).map(p=>({id:p.id,n:numFmt(p.numero),c:(p.comprador||p.cliente||"").slice(0,30)})),quem:["pcp","nf"]})}
+  const venc=mkt.filter(p=>!(p.etiquetaImpressa&&p.etiquetaImpressa.em)&&p.prazo&&p.prazo<=addUteis(today(),1));
+  if(venc.length)add("crit","mkt",venc.length+" pedido(s) de marketplace com envio até amanhã e sem etiqueta","Risco de atraso e penalidade na plataforma.",{k:"mktPrazo",lista:venc.slice(0,60).map(p=>({id:p.id,n:numFmt(p.numero),c:(p.comprador||p.cliente||"").slice(0,30)+" · "+fd(p.prazo)})),quem:["pcp","nf"]});
+  const semBx=mkt.filter(p=>p.etiquetaImpressa&&p.etiquetaImpressa.em&&!p.etiquetaImpressa.restaurado&&vgH(p.etiquetaImpressa.em)>=C.mktSemBaixa);
+  if(semBx.length)add("aviso","mkt",semBx.length+" pedido(s) de marketplace impressos há mais de "+vgDur(C.mktSemBaixa)+" sem baixa","Conferir se saíram e dar baixa (Enviado).",{k:"mktSemBaixa",lista:semBx.slice(0,60).map(p=>({id:p.id,n:numFmt(p.numero),c:(p.comprador||p.cliente||"").slice(0,30)})),quem:["pcp","nf"]});
+  const naoId=(S.blf||[]).filter(f=>f.status==="pendente").length;
+  if(naoId)add("crit","mkt",naoId+" pedido(s) do Bling com produto não identificado","Esses pedidos não entram no sistema até ligar o produto. Abrir Gestão > Integração Bling.",{k:"naoId",quem:[]});
+  if(document.getElementById("bl-desc"))add("crit","gestao","Bling desconectado","Pedidos novos não estão entrando. Abrir Gestão > Integração Bling e clicar em Autorizar.",{k:"bling"});
+  /* 4. qualidade */
+  const prob=qAtivos();
+  prob.filter(x=>x.status!=="resolvido"&&vgH(x.criadoEm)>=C.problema).forEach(x=>{const h=vgH(x.criadoEm);add(nv(h,C.problema),"qualidade","Problema sem solução há "+vgDur(h),(x.categoria||"Problema")+(x.item?" · "+x.item:"")+(x.pedidoNum?" · pedido "+x.pedidoNum:"")+(x.setorCausa?" · causa: "+x.setorCausa:""),{k:"problema",h,probId:x.id})});
+  const ini30=new Date(Date.now()-30*864e5).toISOString();const rep={};
+  prob.filter(x=>x.criadoEm>=ini30&&(x.reposicao||x.tipo==="cliente")).forEach(x=>{const key=norm((x.item||x.categoria||"").split(" – ")[0]).trim().slice(0,50);if(!key)return;(rep[key]=rep[key]||{nome:(x.item||x.categoria).split(" – ")[0].slice(0,60),n:0,valor:0}).n++;rep[key].valor+=+((x.perda||{}).total)||0});
+  Object.values(rep).filter(r=>r.n>=C.reposRep).forEach(r=>add("alto","gestao","Muitas reposições: "+r.nome,r.n+" reposição(ões) em 30 dias"+(r.valor?" · perda "+brl.format(r.valor):"")+". Investigar a causa.",{k:"reposRep"}));
+  /* 5. estoque */
+  (S.ins||[]).filter(i=>i.ativo!==false&&(+i.minimo||0)>0&&saldoIns(i.id)<(+i.minimo)).forEach(i=>{const s=saldoIns(i.id);add(s<=0?"crit":"alto","pcp",(s<=0?"Sem estoque: ":"Abaixo do mínimo: ")+i.nome,"Saldo "+s+" "+(i.unidade||"")+" · mínimo "+i.minimo,{k:"estoque",quem:["pcp","almox"]})});
+  /* 6. financeiro */
+  const hj=today(),am=addUteis(hj,1);
+  (S.lanc||[]).filter(l=>l.status!=="pago"&&l.status!=="cancelado"&&l.vencimento).forEach(l=>{
+    if(l.tipo==="pagar"&&l.vencimento<=am)add(l.vencimento<hj?"crit":l.vencimento===hj?"alto":"aviso","financeiro",l.vencimento<hj?"Conta a pagar vencida":l.vencimento===hj?"Conta a pagar vence hoje":"Conta a pagar vence amanhã",(l.descricao||"")+" · "+brl.format(+l.valor||0)+" · venc. "+fd(l.vencimento),{k:"pagar"});
+    else if(l.tipo==="receber"&&l.vencimento<addDays(hj,-3))add("alto","financeiro","Conta a receber atrasada",(l.descricao||"")+" · "+brl.format(+l.valor||0)+" · venc. "+fd(l.vencimento),{k:"receber"})});
+  const ord={crit:0,alto:1,aviso:2};A.sort((a,b)=>ord[a.nivel]-ord[b.nivel]||(b.h||0)-(a.h||0));return A}
+function statusTxt(p){if(!liberado(p))return"aguardando liberação";if(p.embalado&&p.embalado.ok)return"embalado";const r=rotaDe(p);for(const s of r){const e=estado(p,s);if(e.st!=="concluido")return(e.st==="andamento"?"em ":"esperando ")+((SET[s]||{nome:s}).nome)}return"pronto para expedição"}
+function vgMeus(){const A=VG_CACHE&&Date.now()-VG_T<60000?VG_CACHE:(VG_CACHE=vgCalc(),VG_T=Date.now(),VG_CACHE);if(S.isAdmin||!S.db)return A;const pf=meusPerfis();return A.filter(a=>a.quem.some(q=>pf.includes(q)))}
+function vgBadge(){if(!S.pedOk)return;vgCarregaCfg();let b=document.getElementById("vg-bell");
+  if(!b){const top=document.querySelector(".top-in .sync");if(!top)return;b=document.createElement("button");b.id="vg-bell";b.type="button";b.title="Alertas do sistema";b.style.cssText="margin-right:10px;border:1px solid var(--line);background:var(--sunk);border-radius:999px;padding:4px 12px;font:700 .95rem var(--f-display);cursor:pointer;display:inline-flex;gap:6px;align-items:center";b.addEventListener("click",()=>vgAbrir());top.parentNode.insertBefore(b,top)}
+  let A=[];try{A=vgMeus()}catch(e){console.warn("vigia",e);return}
+  const c=A.filter(a=>a.nivel==="crit").length;const tot=A.length;
+  const html="🔔 <span>"+(tot?tot:"0")+"</span>"+(c?'<span style="background:#c62828;color:#fff;border-radius:999px;padding:0 7px;font-size:.8rem">'+c+" urgente"+(c>1?"s":"")+"</span>":"");
+  if(b.dataset.h!==html){b.innerHTML=html;b.dataset.h=html}b.style.borderColor=c?"#c62828":"var(--line)"}
+const VG_COR={crit:["#c62828","#fdecec","URGENTE"],alto:["#e65100","#fff3e0","ATENÇÃO"],aviso:["#b28704","#fffbe6","AVISO"]};
+function vgCard(a){const[c,bg,lb]=VG_COR[a.nivel];const btn=a.pedidoId?`<button class="btn sm w" data-act="detalhe" data-id="${esc(a.pedidoId)}">Abrir pedido</button>`:a.orcId?`<button class="btn sm w" data-act="ver-orc" data-id="${esc(a.orcId)}">Abrir orçamento</button>`:"";
+  const lista=a.lista?`<details style="margin-top:6px"><summary class="small" style="cursor:pointer">Ver pedidos (${a.lista.length}${a.lista.length>=60?"+":""})</summary><div class="small" style="margin-top:4px;line-height:1.8">${a.lista.map(x=>`<a href="#" data-act="detalhe" data-id="${esc(x.id)}" style="margin-right:10px">${esc(x.n)}</a><span class="muted">${esc(x.c)}</span><br>`).join("")}</div></details>`:"";
+  return`<div style="border-left:5px solid ${c};background:${bg};border-radius:8px;padding:10px 12px;margin:8px 0"><div class="row" style="justify-content:space-between;gap:8px;align-items:flex-start"><div><span style="color:${c};font-weight:800;font-size:.75rem;letter-spacing:.06em">${lb} · ${esc(VG_AREA[a.area]||a.area)}</span><div style="font-weight:700">${esc(a.titulo)}</div><div class="small">${esc(a.det)}</div>${lista}</div>${btn}</div></div>`}
+let VG_ABA="alertas",VG_FILTRO="";
+function vgAbrir(){VG_CACHE=null;openModal('<div id="vg-box"></div>');vgDraw()}
+function vgDraw(){const box=document.getElementById("vg-box");if(!box)return;const A=vgMeus();
+  const areas=[...new Set(A.map(a=>a.area))];
+  const tabs=`<div class="row" style="gap:6px;flex-wrap:wrap;margin:8px 0">${[["alertas","Alertas ("+A.length+")"]].concat(S.isAdmin?[["resumo","Resumo do dia"],["prej","Relatório de prejuízos"],["cfg","Ajustar prazos"]]:[]).map(([k,t])=>`<button class="chip" data-vga="${k}" aria-pressed="${VG_ABA===k}">${t}</button>`).join("")}</div>`;
+  let body="";
+  if(VG_ABA==="alertas"){const L=VG_FILTRO?A.filter(a=>a.area===VG_FILTRO):A;
+    body=`<div class="row" style="gap:6px;flex-wrap:wrap">${[["","Todas"]].concat(areas.map(a=>[a,VG_AREA[a]||a])).map(([k,t])=>`<button class="chip" data-vgf="${k}" aria-pressed="${VG_FILTRO===k}">${esc(t)}<span class="n">${k?A.filter(a=>a.area===k).length:A.length}</span></button>`).join("")}</div>`+(L.length?L.slice(0,200).map(vgCard).join(""):'<div class="empty">Nenhum alerta. Está tudo em dia. ✅</div>')+(L.length>200?`<div class="small muted">Mostrando 200 de ${L.length}.</div>`:"")}
+  else if(VG_ABA==="resumo")body=vgResumo(A);
+  else if(VG_ABA==="prej")body=vgPrej();
+  else if(VG_ABA==="cfg")body=vgCfgHtml();
+  box.innerHTML=`<div class="panel-h"><div><span class="eyebrow">Vigia do sistema</span><h2 style="margin:2px 0">Alertas e prejuízos</h2><div class="small muted">Atualiza sozinho. Cada pessoa vê só os alertas do seu setor; o gestor vê todos.</div></div><button class="btn" data-act="close">Fechar</button></div>`+tabs+`<div>${body}</div>`;
+  box.querySelectorAll("[data-vga]").forEach(b=>b.onclick=()=>{VG_ABA=b.dataset.vga;vgDraw()});
+  box.querySelectorAll("[data-vgf]").forEach(b=>b.onclick=()=>{VG_FILTRO=b.dataset.vgf;vgDraw()});
+  const sv=box.querySelector("#vg-salvar");if(sv)sv.onclick=vgCfgSalvar}
+function vgResumo(A){const hj=today();const ped=(S.ped||[]);
+  const criados=ped.filter(p=>String(p.criadoEm||"").slice(0,10)===hj).length;
+  const enviados=ped.filter(p=>p.status==="enviado"&&String(p.enviadoEm||"").slice(0,10)===hj).length;
+  const impressos=ped.filter(p=>p.etiquetaImpressa&&String(p.etiquetaImpressa.em||"").slice(0,10)===hj).length;
+  const probHoje=qAtivos().filter(x=>String(x.criadoEm||"").slice(0,10)===hj);
+  const atras=ped.filter(atrasado).length;const orcAb=(S.orc||[]).filter(o=>o.status==="aberto"&&!o.excluido&&vgH(o.criadoEm)>=VG_CFG.orcResp).length;
+  const porArea={};A.forEach(a=>{const k=VG_AREA[a.area]||a.area;porArea[k]=porArea[k]||{crit:0,alto:0,aviso:0};porArea[k][a.nivel]++});
+  const kp=(n,t,c)=>`<div style="flex:1;min-width:120px;border:1px solid var(--line);border-radius:10px;padding:10px"><div style="font-size:1.7rem;font-weight:800;${c?"color:"+c:""}">${n}</div><div class="small">${t}</div></div>`;
+  return`<div class="small muted">Resumo de ${fd(hj)} · ${new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})}</div><div class="row" style="gap:8px;flex-wrap:wrap;margin:8px 0">${kp(criados,"pedidos novos hoje")}${kp(impressos,"etiquetas impressas hoje")}${kp(enviados,"pedidos enviados hoje")}${kp(atras,"pedidos atrasados",atras?"#c62828":"")}${kp(probHoje.length,"problemas registrados hoje",probHoje.length?"#e65100":"")}${kp(orcAb,"orçamentos sem resposta",orcAb?"#e65100":"")}</div>
+  <h3 style="margin:12px 0 4px">Pendências por setor agora</h3>${Object.keys(porArea).length?`<table><thead><tr><th>Setor</th><th class="r">Urgente</th><th class="r">Atenção</th><th class="r">Aviso</th></tr></thead><tbody>${Object.entries(porArea).sort((a,b)=>b[1].crit-a[1].crit||b[1].alto-a[1].alto).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="r num" style="${v.crit?"color:#c62828;font-weight:800":""}">${v.crit}</td><td class="r num">${v.alto}</td><td class="r num">${v.aviso}</td></tr>`).join("")}</tbody></table>`:'<div class="empty">Nada pendente.</div>'}
+  ${probHoje.length?`<h3 style="margin:12px 0 4px">Problemas de hoje</h3>`+probHoje.map(x=>`<div class="small">• ${esc(x.categoria||"")} ${x.item?"· "+esc(x.item):""} ${x.setorCausa?"· causa: "+esc(x.setorCausa):""} ${(x.perda||{}).total?"· "+brl.format(x.perda.total):""}</div>`).join(""):""}`}
+function vgPrej(){const ini=new Date(Date.now()-30*864e5).toISOString();const P=qAtivos().filter(x=>x.criadoEm>=ini);
+  const tot=P.reduce((a,x)=>a+(+((x.perda||{}).total)||0),0);
+  const grp=(f)=>{const m={};P.forEach(x=>{const k=f(x)||"(não informado)";m[k]=m[k]||{n:0,v:0};m[k].n++;m[k].v+=+((x.perda||{}).total)||0});return Object.entries(m).sort((a,b)=>b[1].v-a[1].v||b[1].n-a[1].n)};
+  const tab=(t,rows)=>`<h3 style="margin:14px 0 4px">${t}</h3>${rows.length?`<table><thead><tr><th></th><th class="r">Vezes</th><th class="r">Perda</th></tr></thead><tbody>${rows.slice(0,10).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="r num">${v.n}</td><td class="r num">${v.v?brl.format(v.v):"—"}</td></tr>`).join("")}</tbody></table>`:'<div class="empty">Nada nos últimos 30 dias.</div>'}`;
+  const env=(S.ped||[]).filter(p=>p.status==="enviado"&&p.enviadoEm>=ini&&p.prazo&&!NFE_MKT.includes(p.origem));const atr=env.filter(p=>String(p.enviadoEm).slice(0,10)>p.prazo).length;
+  const prop=(S.ped||[]).filter(p=>!NFE_MKT.includes(p.origem)&&p.fase!=="orcamento"&&vgBase(p)>=ini);
+  const etapas=[["pagamento","Financeiro confirmar pagamento"],["aprovCliente","Cliente aprovar o pedido"],["arte","Arte aprovada"],["material","PCP conferir material"],["liberado","PCP liberar para produção"]].map(([a,t])=>{const v=prop.map(p=>{const e=vgUlt(p,a);return e?(new Date(e)-new Date(vgBase(p)))/36e5:null}).filter(x=>x!=null&&x>=0);const lim=VG_CFG[a==="liberado"?"liberar":a];return{t,n:v.length,m:v.length?v.reduce((x,y)=>x+y,0)/v.length:null,lim}});
+  const O=(S.all||[]).filter(o=>o.orcNumero&&String(o.criadoEm||"")>=ini&&!o.excluido);const vo=o=>+o.valor||+totalDe(o)||0;
+  const oAp=O.filter(o=>o.fase!=="orcamento"),oPe=O.filter(o=>o.fase==="orcamento"&&o.status==="perdido"),oAb=O.filter(o=>o.fase==="orcamento"&&o.status==="aberto");
+  const sm=L=>L.reduce((a,o)=>a+vo(o),0);const conv=O.length?Math.round(oAp.length/O.length*100):0;
+  const mot={};oPe.forEach(o=>{const k=o.motivo||"(sem motivo)";mot[k]=mot[k]||{n:0,v:0};mot[k].n++;mot[k].v+=vo(o)});
+  const ven={};O.forEach(o=>{const k=nomeUser(o.vendedor);ven[k]=ven[k]||{t:0,a:0,p:0,s:0,vp:0};ven[k].t++;if(o.fase!=="orcamento")ven[k].a++;else if(o.status==="perdido"){ven[k].p++;ven[k].vp+=vo(o)}else ven[k].s++});
+  const orcHtml=`<h3 style="margin:14px 0 4px">Orçamentos (últimos 30 dias)</h3><table><thead><tr><th></th><th class="r">Qtde</th><th class="r">Valor</th></tr></thead><tbody><tr><td>Orçamentos passados</td><td class="r num">${O.length}</td><td class="r num">${brl.format(sm(O))}</td></tr><tr><td>Aprovados (viraram pedido)</td><td class="r num">${oAp.length}</td><td class="r num">${brl.format(sm(oAp))}</td></tr><tr><td style="color:#c62828;font-weight:700">Perdidos</td><td class="r num">${oPe.length}</td><td class="r num" style="color:#c62828;font-weight:700">${brl.format(sm(oPe))}</td></tr><tr><td style="color:#e65100;font-weight:700">Ainda sem resposta</td><td class="r num">${oAb.length}</td><td class="r num">${brl.format(sm(oAb))}</td></tr><tr><td><b>Taxa de fechamento</b></td><td class="r num" colspan="2"><b>${conv}%</b></td></tr></tbody></table>
+  ${Object.keys(mot).length?`<h3 style="margin:14px 0 4px">Por que perdemos</h3><table><thead><tr><th>Motivo</th><th class="r">Vezes</th><th class="r">Valor perdido</th></tr></thead><tbody>${Object.entries(mot).sort((a,b)=>b[1].v-a[1].v).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="r num">${v.n}</td><td class="r num">${brl.format(v.v)}</td></tr>`).join("")}</tbody></table>`:""}
+  ${Object.keys(ven).length?`<h3 style="margin:14px 0 4px">Por vendedor</h3><table><thead><tr><th>Vendedor</th><th class="r">Passados</th><th class="r">Aprovados</th><th class="r">Perdidos</th><th class="r">Sem resposta</th><th class="r">Valor perdido</th></tr></thead><tbody>${Object.entries(ven).sort((a,b)=>b[1].t-a[1].t).map(([k,v])=>`<tr><td>${esc(k)}</td><td class="r num">${v.t}</td><td class="r num">${v.a}</td><td class="r num">${v.p}</td><td class="r num" style="${v.s?"color:#e65100;font-weight:700":""}">${v.s}</td><td class="r num">${brl.format(v.vp)}</td></tr>`).join("")}</tbody></table>`:""}`;
+  return orcHtml+`<div class="small muted" style="margin-top:14px">Problemas e perdas dos últimos 30 dias. A perda vem do campo "perda" de cada problema registrado.</div>
+  <div class="row" style="gap:8px;flex-wrap:wrap;margin:8px 0"><div style="flex:1;min-width:150px;border:1px solid var(--line);border-radius:10px;padding:10px"><div style="font-size:1.7rem;font-weight:800;color:#c62828">${brl.format(tot)}</div><div class="small">perda registrada</div></div><div style="flex:1;min-width:150px;border:1px solid var(--line);border-radius:10px;padding:10px"><div style="font-size:1.7rem;font-weight:800">${P.length}</div><div class="small">problemas registrados</div></div><div style="flex:1;min-width:150px;border:1px solid var(--line);border-radius:10px;padding:10px"><div style="font-size:1.7rem;font-weight:800;${atr?"color:#c62828":""}">${atr} de ${env.length}</div><div class="small">pedidos próprios enviados depois do prazo</div></div></div>
+  ${tab("Setor que causou",grp(x=>x.setorCausa))}${tab("Tipo de problema",grp(x=>x.categoria))}${tab("Itens com mais problemas / reposições",grp(x=>(x.item||"").split(" – ")[0].slice(0,60)))}
+  <h3 style="margin:14px 0 4px">Quanto tempo cada etapa está levando</h3><table><thead><tr><th>Etapa</th><th class="r">Média</th><th class="r">Limite</th><th class="r">Pedidos</th></tr></thead><tbody>${etapas.map(e=>`<tr><td>${esc(e.t)}</td><td class="r num" style="${e.m!=null&&e.m>e.lim?"color:#c62828;font-weight:800":""}">${e.m==null?"—":vgDur(e.m)}</td><td class="r num">${vgDur(e.lim)}</td><td class="r num">${e.n}</td></tr>`).join("")}</tbody></table><div class="small muted">Em vermelho: a etapa está demorando mais que o limite combinado.</div>`}
+function vgCfgHtml(){return`<div class="small muted">Tempo máximo de cada etapa antes de virar alerta (em horas; 24 = 1 dia, 48 = 2 dias). Passando do dobro, o alerta fica URGENTE.</div><table style="margin-top:8px"><tbody>${Object.keys(VG_PADRAO).map(k=>`<tr><td>${esc(VG_NOMES[k])}</td><td class="r"><input type="number" min="1" step="1" data-vgk="${k}" value="${VG_CFG[k]}" style="width:90px"> ${k==="reposRep"?"vezes":"h"}</td></tr>`).join("")}</tbody></table><div class="row" style="margin-top:10px;gap:8px"><button class="btn primary" id="vg-salvar">Salvar</button></div>`}
+async function vgCfgSalvar(){const h={};document.querySelectorAll("#vg-box [data-vgk]").forEach(i=>{const v=parseFloat(i.value);if(v>0)h[i.dataset.vgk]=v});try{await S.db.doc("config/vigia").set({horas:h,em:new Date().toISOString(),por:S.uid||""});VG_CFG=Object.assign({},VG_PADRAO,h);VG_CACHE=null;toast("Prazos do vigia salvos");vgDraw();vgBadge()}catch(e){toast(errMsg(e),true)}}
+
 /* Alerta: pedido do marketplace parado porque o produto não foi identificado */
 function blAlertaAtualiza(){const el=$("#bl-alerta");if(!el)return;const L=(S.blf||[]).filter(f=>f.status==="pendente");
   const T=(S.ped||[]).filter(p=>p.tiktokSemEnd&&p.status!=="cancelado"&&!(p.etiquetaImpressa&&p.etiquetaImpressa.em)).sort((a,b)=>(+a.numero||0)-(+b.numero||0));
