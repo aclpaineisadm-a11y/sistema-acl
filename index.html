@@ -5018,6 +5018,9 @@ setTimeout(chk,8000);setInterval(chk,5*60000);document.addEventListener("visibil
 .mod-an .an-sug{background:var(--warn-soft);border-bottom:1px solid var(--line);padding:10px 12px;font-size:.9rem}
 .mod-an .an-sug b{color:var(--warn)}
 .mod-an .an-sug .txt{background:var(--surface);border-radius:6px;padding:8px;margin:6px 0;white-space:pre-wrap}
+.mod-an .an-sug .mot{font-size:.82rem;margin:4px 0;opacity:.85}
+.mod-an .an-sug.vazia{background:transparent;padding:6px 12px}
+.mod-an .tag.sug{background:var(--warn-soft);color:var(--warn);border-color:transparent}
 .mod-an .an-msgs{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:6px}
 .mod-an .bol{max-width:82%;padding:7px 10px;border-radius:10px;font-size:.92rem;word-wrap:break-word;box-shadow:0 1px 1px rgba(0,0,0,.06)}
 .mod-an .bol.cli{align-self:flex-start;background:var(--surface);border:1px solid var(--line)}
@@ -5100,6 +5103,7 @@ function card(c){
   const k=coluna(c);const tags=[];
   if(c.nao_lidas>0)tags.push(`<span class="tag nl">${c.nao_lidas} nova${c.nao_lidas>1?"s":""}</span>`);
   tags.push(c.ia_ativa?'<span class="tag ia">Aninha</span>':`<span class="tag hum">${esc(A.nomes[c.responsavel]||"Pessoa")} assumiu</span>`);
+  if(c.sugestao)tags.push('<span class="tag sug">💡 Sugestão pronta</span>');
   if(c.origem)tags.push(`<span class="tag">${esc(c.origem)}</span>`);
   if(c.valor)tags.push(`<span class="tag">R$ ${Number(c.valor).toLocaleString("pt-BR",{minimumFractionDigits:2})}</span>`);
   return`<button type="button" class="an-card" style="--c:${corDe(k)}" data-an-abrir="${esc(c.id)}"><div class="l1"><span class="nome">${esc(nomeDe(c))}</span><span class="hora">${hora(c.ultima_em)}</span></div><div class="msg">${esc(c.ultima_msg||"")}</div>${c.motivo&&(k==="amarelo"||k==="vermelho")?`<div class="motivo">${esc(c.motivo)}</div>`:""}<div class="tags">${tags.join("")}</div></button>`}
@@ -5117,7 +5121,7 @@ async function abrir(id){
   A.msgs=(data||[]).reverse();mensagens(true);
   const c=A.conv.get(id);if(c&&c.nao_lidas)invoke({acao:"lida",conversa:id}).catch(()=>{});
   setTimeout(()=>{const t=document.getElementById("an-txt");if(t)t.focus()},50)}
-function fechar(){A.aberta=null;A.msgs=[];pararGravacao(true);const ov=document.getElementById("an-ov");if(ov)ov.remove()}
+function fechar(){A.aberta=null;A.editSug=null;A.msgs=[];pararGravacao(true);const ov=document.getElementById("an-ov");if(ov)ov.remove()}
 function cabecalho(){
   const c=A.conv.get(A.aberta);const cab=document.getElementById("an-cab");if(!c||!cab)return;
   const k=coluna(c);
@@ -5127,7 +5131,10 @@ function cabecalho(){
   ${c.ia_ativa?'<button type="button" class="btn sm" data-an-assumir>Assumir conversa</button>':'<button type="button" class="btn sm" data-an-devolver>Devolver para a Aninha</button>'}</div>`;
   const sug=document.getElementById("an-sug");
   const s=c.sugestao&&(c.sugestao.texto||c.sugestao.resposta||(typeof c.sugestao==="string"?c.sugestao:""));
-  sug.innerHTML=s?`<div class="an-sug"><b>A Aninha sugere responder:</b><div class="txt">${esc(s)}</div><button type="button" class="btn sm primary" data-an-aprovar>Aprovar e enviar</button> <button type="button" class="btn sm" data-an-editar>Editar</button> <button type="button" class="btn sm ghost" data-an-recusar>Recusar</button></div>`:"";
+  const sg=(c.sugestao&&typeof c.sugestao==="object")?c.sugestao:{};const lista=Array.isArray(sg.mensagens)&&sg.mensagens.length?sg.mensagens:(s?[s]:[]);
+  const corN={verde:"🟢 pode enviar",amarelo:"🟡 precisa de confirmação",vermelho:"🔴 precisa de uma pessoa"}[sg.cor]||"";
+  sug.innerHTML=s?`<div class="an-sug"><b>A Aninha sugere responder${corN?" · "+corN:""}:</b>${sg.resumo?`<div class="mot">📝 ${esc(sg.resumo)}</div>`:""}${sg.motivo&&sg.cor!=="verde"?`<div class="mot">⚠️ ${esc(sg.motivo)}</div>`:""}${lista.map(x=>`<div class="txt">${esc(x)}</div>`).join("")}<button type="button" class="btn sm primary" data-an-aprovar>Aprovar e enviar</button> <button type="button" class="btn sm" data-an-editar>Editar</button> <button type="button" class="btn sm ghost" data-an-recusar>Recusar</button> <button type="button" class="btn sm ghost" data-an-sugerir>Pensar de novo</button></div>`
+    :`<div class="an-sug vazia"><button type="button" class="btn sm" data-an-sugerir>💡 Pedir sugestão à Aninha</button></div>`;
 }
 async function urlMidia(p){if(!p)return null;const u=A.urls[p];if(u&&u.ate>Date.now())return u.url;const r=await sb().storage.from("wa-midia").createSignedUrl(p,3600);if(r.error)return null;A.urls[p]={url:r.data.signedUrl,ate:Date.now()+55*60000};return r.data.signedUrl}
 function corpo(m){
@@ -5157,7 +5164,7 @@ function mensagens(rolar){
 async function enviarTexto(txt){
   const t=document.getElementById("an-txt");const texto=(txt!=null?txt:(t&&t.value)||"").trim();if(!texto)return;
   const b=document.querySelector("[data-an-enviar]");if(b)b.disabled=true;
-  try{await invoke({acao:"enviar",conversa:A.aberta,texto});if(t&&txt==null)t.value="";toast("Mensagem enviada")}
+  try{if(txt==null&&A.editSug&&A.editSug===A.aberta){await invoke({acao:"aprovar",conversa:A.aberta,mensagens:[texto]});A.editSug=null}else await invoke({acao:"enviar",conversa:A.aberta,texto});if(t&&txt==null)t.value="";toast("Mensagem enviada")}
   catch(e){toast("Não enviou: "+e.message,true)}finally{if(b)b.disabled=false}}
 async function enviarArquivo(file,tipo){
   if(!file)return;if(file.size>16*1024*1024){toast("Arquivo maior que 16 MB. Mande um menor.",true);return}
@@ -5203,8 +5210,9 @@ document.addEventListener("click",async e=>{
     if(t.closest("[data-an-assumir]")){await invoke({acao:"assumir",conversa:id});toast("Você assumiu. A Aninha não responde esta conversa até você devolver.");return}
     if(t.closest("[data-an-devolver]")){await invoke({acao:"devolver",conversa:id});toast("Devolvida para a Aninha");return}
     const c=A.conv.get(id);const s=c&&c.sugestao&&(c.sugestao.texto||c.sugestao.resposta||(typeof c.sugestao==="string"?c.sugestao:""));
-    if(t.closest("[data-an-aprovar]")&&s){await enviarTexto(s);await sb().from("wa_conversas").update({sugestao:null,motivo:null,status:"verde"}).eq("id",id);return}
-    if(t.closest("[data-an-editar]")&&s){const x=document.getElementById("an-txt");x.value=s;x.focus();return}
+    if(t.closest("[data-an-aprovar]")&&s){const bt=t.closest("[data-an-aprovar]");bt.disabled=true;try{await invoke({acao:"aprovar",conversa:id});toast("Enviado pela Aninha")}finally{bt.disabled=false}return}
+    if(t.closest("[data-an-editar]")&&s){const x=document.getElementById("an-txt");x.value=s;A.editSug=id;x.focus();toast("Edite e aperte Enviar: vai como resposta da Aninha");return}
+    const sgb=t.closest("[data-an-sugerir]");if(sgb){sgb.disabled=true;sgb.textContent="A Aninha está pensando…";try{const r=await invoke({acao:"sugerir",conversa:id});if(r&&r.pulado)toast(r.pulado);else if(r&&r.cor==="ignorar")toast("A Aninha acha que não é atendimento de venda: "+(r.motivo||""));}finally{cabecalho()}return}
     if(t.closest("[data-an-recusar]")){await sb().from("wa_conversas").update({sugestao:null}).eq("id",id);toast("Sugestão descartada");return}
   }catch(err){toast(err.message||String(err),true)}
 });
