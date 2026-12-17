@@ -1776,7 +1776,7 @@ const minArea=pr=>pr&&pr.medMinArea!=null&&pr.medMinArea!==""?+pr.medMinArea:1;
 const formaDe=pr=>FORMAS_MED[pr&&pr.forma]?pr.forma:"retangular";
 const adicTec=id=>{const m=(S.emp&&S.emp.tecidoAdic)||{};return r2(+m[id]||0)};
 const sinalBrl=v=>(v>0?"+ ":"− ")+brl.format(Math.abs(v));
-const tecidos=()=>S.ins.filter(x=>x.ativo!==false&&x.categoria==="tecidos").sort((a,b)=>String(a.nome).localeCompare(String(b.nome)));
+const tecidos=()=>S.ins.filter(x=>x.ativo!==false&&x.categoria==="tecidos"&&x.venda===true).sort((a,b)=>String(a.nome).localeCompare(String(b.nome)));
 const VF_PCT=50;
 function calcMedida(pr,md,ti){const f=formaDe(pr);const F=FORMAS_MED[f];const l=+md.l||0,p=+md.p||0,a=+md.a||0;const v={l,p,a};F.campos.forEach(([k])=>{if(!(k in v))v[k]=+md[k]||0});const vals={};F.campos.forEach(([k])=>vals[k]=v[k]);const ok=F.campos.every(([k])=>v[k]>0);
   const num=x=>pr[x]!=null&&pr[x]!==""?+pr[x]:null;const fb=num("fatorBabado")!=null?num("fatorBabado"):2.5;const PI=Math.PI;let area=0,consumo=0,txt="",corte="",partes=[],cl=0,ca=0;
@@ -1822,7 +1822,7 @@ function acabForm(){if(!S.isAdmin)return toast("Só o gestor altera os acabament
   openModal(`<div class="panel-h"><h3>Acabamentos</h3></div><form id="f-ac" class="panel-b" style="display:flex;flex-direction:column;gap:12px"><div class="small muted">Opções que o vendedor escolhe em cada item do pedido. Uma por linha. Saem no pedido do cliente e na ficha da produção.</div><textarea id="ac-l" rows="8">${esc(acabamentos().join("\n"))}</textarea><div class="foot"><button type="button" class="btn" data-act="close">Fechar</button><button class="btn primary" type="submit">Salvar</button></div></form>`);
   $("#f-ac").addEventListener("submit",async e=>{e.preventDefault();const l=[...new Set($("#ac-l").value.split("\n").map(x=>x.trim()).filter(Boolean))];if(!l.length)return toast("Deixe pelo menos um acabamento.",true);
     try{await S.db.doc("config/empresa").set(Object.assign({},S.emp,{acabamentos:l}));toast("Acabamentos salvos");closeModal()}catch(err){toast(errMsg(err),true)}})}
-function medRow(i,pr){const md=i.medida||{};const on=pr&&pr.medida;const F=FORMAS_MED[formaDe(pr)];const tcs=tecidos();
+function medRow(i,pr){const md=i.medida||{};const on=pr&&pr.medida;const F=FORMAS_MED[formaDe(pr)];const tcs=tecidos();if(md.tecidoId&&!tcs.some(t=>t.id===md.tecidoId)){const tx=insBy(md.tecidoId);if(tx)tcs.push(tx)}
   return `<div class="ic-med" data-mpid="${on?esc(pr.id):""}" ${on?"":"hidden"}>${on?`<label class="f md-mw">Tecido${tcs.length?`<select class="md-t"><option value="">Escolha o tecido</option>${tcs.map(t=>{const ad=adicTec(t.id);return `<option value="${esc(t.id)}" ${t.id===md.tecidoId?"selected":""}>${esc(t.nome)}${ad?" ("+sinalBrl(ad)+"/m²)":""}</option>`}).join("")}</select>`:`<input class="md-tx" value="${esc(md.tecido||"")}" placeholder="Ex.: Oxford">`}</label>${F.campos.map(([k,lb])=>`<label class="f"><span>${esc(lb)}</span><input class="md-${k} num" type="number" min="0" step="0.01" value="${+md[k]?esc(md[k]):""}" inputmode="decimal"></label>`).join("")}<label class="chk small" title="Soma 50% no valor do item"><input type="checkbox" class="md-vf" ${md.vesteFacil?"checked":""}> Veste fácil (+50%)</label><div class="md-info small"></div>`:""}</div>`}
 function parcelaRow(x){x=x||{};return `<tr><td><input class="pc-d num" type="number" min="0" value="${x.dias!=null?esc(x.dias):""}" style="width:70px"></td><td><input class="pc-v" type="date" value="${esc(x.venc||"")}"></td><td><select class="pc-f">${FORMAS.map(f=>`<option ${f===x.forma?"selected":""}>${esc(f)}</option>`).join("")}</select></td><td><input class="pc-val num" type="number" min="0" step="0.01" value="${x.valor!=null?esc(x.valor):""}" style="width:110px"></td><td><input class="pc-o" value="${esc(x.obs||"")}" placeholder="Ex.: sinal 50%"></td><td><button type="button" class="btn ghost sm" data-prm aria-label="Remover parcela">✕</button></td></tr>`}
 
@@ -4169,12 +4169,13 @@ function itemForm(id){const i=id?D.itens[id]:{categoria:S.estCat||"tecidos",unid
       <label class="f">Local no almoxarifado<input id="fi-local" value="${esc(i.local||"")}" placeholder="Ex.: Prateleira A3"></label>
     </div>
     <label class="f">Observação<input id="fi-obs" value="${esc(i.obs||"")}" placeholder="Cor, gramatura, medida…"></label>
+    <label class="chk small"><input type="checkbox" id="fi-venda" ${i.venda?"checked":""}> Aparece na escolha de tecido do pedido (nome de venda, ex.: Oxford)</label>
     ${id?"":`<p class="small muted" style="margin:0">O código é gerado pela categoria: <span class="tag" id="fi-code">${esc(nextCode(i.categoria))}</span></p>`}
     <div class="foot">${id?`<button type="button" class="btn danger left" data-act="arq-item" data-id="${id}">${D.st[id].nMov?(i.ativo===false?"Reativar":"Arquivar"):"Excluir"}</button>`:""}<button type="button" class="btn" data-act="close">Cancelar</button><button class="btn primary" type="submit">Salvar</button></div>
   </form>`);
   if(!id)$("#fi-cat").addEventListener("change",e=>$("#fi-code").textContent=nextCode(e.target.value));
   $("#f-item").addEventListener("submit",async e=>{e.preventDefault();
-    const data={nome:$("#fi-nome").value.trim(),categoria:$("#fi-cat").value,unidade:$("#fi-un").value,minimo:parseFloat($("#fi-min").value)||0,local:$("#fi-local").value.trim(),obs:$("#fi-obs").value.trim()};
+    const data={nome:$("#fi-nome").value.trim(),categoria:$("#fi-cat").value,unidade:$("#fi-un").value,minimo:parseFloat($("#fi-min").value)||0,local:$("#fi-local").value.trim(),obs:$("#fi-obs").value.trim(),venda:$("#fi-venda").checked};
     if(!data.nome)return;
     try{if(id){await S.db.doc("insumos/"+id).update(data);toast("Item atualizado")}
       else{data.codigo=nextCode(data.categoria);data.ativo=true;data.criadoEm=new Date().toISOString();const ref=await S.db.collection("insumos").add(data);if(S.etqSel)S.etqSel.add(ref.id);toast("Item "+data.codigo+" cadastrado")}
