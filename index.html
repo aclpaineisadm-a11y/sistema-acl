@@ -2764,7 +2764,7 @@ async function blCriarPedido(o,mkt,itens){const c=blCfg();const now=new Date().t
   const soma=r2(itens.reduce((a,i)=>a+i.qtd*i.preco,0)+frete);if(total>0&&Math.abs(soma-total)>=0.01){if(soma>total)d.desconto=r2(soma-total);else d.outros=r2(total-soma)}
   d.valor=totalDe(d);
   Object.assign(d,{criadoEm:now,por:S.uid||"",vendedor:"",fase:"pedido",numero:await nextNumSeguro(),status:"aguardando",pagamento:{ok:true,em:now,por:"bling",obs:"Pago via "+mkt},arte:{ok:false},material:{ok:false},liberado:{ok:false},trilha:[{s:"vendas",a:"criado",em:now,por:S.uid||"",obs:"Pedido "+mkt+" importado do Bling automaticamente"}]});
-  if(!S.pedOk||!(S.all&&S.all.length)||S.all.some(x=>x.id==="bl"+o.id||String(x.blingId||"")===String(o.id)))return null;const ref=S.db.doc("pedidos/bl"+o.id);let ja;try{ja=await ref.get()}catch(e){return null}if(!ja||ja.exists)return null;await ref.set(d);
+  if(!S.pedOk||!(S.all&&S.all.length)||S.all.some(x=>x.id==="bl"+o.id||String(x.blingId||"")===String(o.id)))return null;const ref=S.db.doc("pedidos/bl"+o.id);try{const q=await window.SB.from("docs").select("path").eq("path","pedidos/bl"+o.id).maybeSingle();if(q.error||q.data)return null}catch(e){return null}await ref.set(d);
   
   return d}
 async function blRodar(manual,so){if(!S.pedOk||!(S.all&&S.all.length))return;if((BL_RUN&&Date.now()-(window.BL_RUN_T||0)<10*60000)||!S.db||!window.SB)return;const c=blCfg();if(!manual&&(!c.modo||c.modo==="desligado"))return;if(!blPodeRodar())return;
@@ -2776,6 +2776,7 @@ async function blRodar(manual,so){if(!S.pedOk||!(S.all&&S.all.length))return;if(
     res.lidos=lista.length;const ign=(c.situacoesIgnorar||[12]).map(String);
     const criados=new Set(S.all.map(p=>String(p.blingId||"")).filter(Boolean));const filaSt={};(S.blf||[]).forEach(f=>filaSt[String(f.blingId)]=f.status);
     for(const o0 of lista){const id=String(o0.id);if(criados.has(id)||filaSt[id]==="ignorado"||filaSt[id]==="criado")continue;if(filaSt[id]==="teste"&&c.modo!=="ligado")continue;if(o0.situacao&&ign.includes(String(o0.situacao.id)))continue;
+      try{const q=await window.SB.from("docs").select("path").eq("path","pedidos/bl"+id).maybeSingle();if(q.error)continue;if(q.data){const fe=(S.blf||[]).find(f=>String(f.blingId)===id);if(fe&&fe.status!=="criado"){try{await window.SB.from("docs").update({data:Object.assign({},fe,{status:"criado",criadoEm:new Date().toISOString()}),updated_at:new Date().toISOString()}).eq("path","blingFila/"+fe.id)}catch(x){}}continue}}catch(e){continue}
       res.novos++;let o;try{const r=await blCall({acao:"pedido",id});o=r.dados&&r.dados.data;await new Promise(x=>setTimeout(x,350))}catch(e){res.erros.push(id+": "+e.message);continue}if(!o)continue;
       const dt=String(o.data||"")+"T"+String(o.hora||"00:00").slice(0,5);if(dt<desde&&!so)continue;if(o.situacao&&ign.includes(String(o.situacao.id)))continue;
       const mkt=blMkt(o);const {itens,falta}=blItens(o);
