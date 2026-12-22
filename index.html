@@ -2767,7 +2767,7 @@ async function blCriarPedido(o,mkt,itens){const c=blCfg();const now=new Date().t
   return d}
 async function blRodar(manual,so){if(!S.pedOk||!(S.all&&S.all.length))return;if((BL_RUN&&Date.now()-(window.BL_RUN_T||0)<10*60000)||!S.db||!window.SB)return;const c=blCfg();if(!manual&&(!c.modo||c.modo==="desligado"))return;if(!blPodeRodar())return;
   if(!manual){try{const g=await S.db.doc("blingRun/status").get();const d=g&&(g.data?g.data():g);if(d&&d.em&&Date.now()-new Date(d.em).getTime()<4*60000)return}catch(e){}}
-  BL_RUN=true;window.BL_RUN_T=Date.now();const res={lidos:0,novos:0,criados:0,fila:0,teste:0,erros:[]};try{const g=await S.db.doc("config/bling").get();const d=g&&(g.data?g.data():g);if(d)S.blCfg=d}catch(e){}BL_DEPARA=null;
+  BL_RUN=true;window.BL_RUN_T=Date.now();const res={lidos:0,novos:0,criados:0,fila:0,teste:0,erros:[]};try{const q=await window.SB.from("docs").select("path,data").in("path",["config/bling","config/blingDepara"]);for(const x of (q.data||[])){if(x.path==="config/bling"&&x.data)S.blCfg=x.data;if(x.path==="config/blingDepara"&&x.data)BL_DEPARA=x.data.m||{}}}catch(e){}
   try{try{await S.db.doc("blingRun/status").set({em:new Date().toISOString(),por:S.uid||""})}catch(e){}await blDepara();
     const desde=String(c.desde||"2026-12-01T00:00");const dIni=desde.slice(0,10);const hoje=today();const lista=[];
     if(so)lista.push(...so.map(id=>({id:String(id)})));else for(let pg=1;pg<=20;pg++){const r=await blCall({acao:"pedidos",dataInicial:dIni,dataFinal:hoje,pagina:pg,limite:100});const L=(r.dados&&r.dados.data)||[];lista.push(...L);if(L.length<100)break}
