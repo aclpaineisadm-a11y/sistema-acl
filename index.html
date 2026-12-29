@@ -2919,7 +2919,7 @@ function embDraw(){const ov=document.getElementById("emb-ov");if(!ov)return;cons
   if(p){const ok=p.embalado&&p.embalado.ok;const its=(p.itens||[]).filter(i=>!i.brinde);const [cor,bg]=ltTemaCor(its.map(blItemNome).join(" "));const canc=p.status==="cancelado";
     const itHtml=its.map(i=>`<div style="display:flex;gap:12px;align-items:baseline;margin:4px 0"><span style="font-size:38px;font-weight:900;min-width:60px;color:${cor}">${+i.qtd||1}×</span><span style="font-size:28px;font-weight:900;line-height:1.15;color:#111">${esc(blItemNome(i))}</span></div>`).join("");
     card=`<div style="background:${canc?"#fee2e2":ok?"#fef3c7":"#fff"};color:#111;border:4px solid ${canc?"#b91c1c":ok?"#d97706":cor};border-radius:16px;padding:14px 16px;margin:10px;display:flex;flex-direction:column;gap:8px">
-      ${canc?'<div style="font-size:26px;font-weight:900;color:#b91c1c;text-align:center">⛔ PEDIDO CANCELADO — NÃO ENVIAR</div>':""}${!canc&&saidaEhMkt(p)&&!saidaColetado(p)?(()=>{const pz=prazoSaidaMs(saidaVenda(p).em);if(!pz)return"";const f=pz-Date.now();return`<div style="font-size:22px;font-weight:900;text-align:center;color:${f<0?"#b91c1c":f<=2*3600e3?"#b45309":"#15803d"}">🚚 ${f<0?"ATRASADO · era para sair até ":"Tem que sair até "}${esc(saidaFmt(pz))}</div>`})():""}
+      ${canc?'<div style="font-size:26px;font-weight:900;color:#b91c1c;text-align:center">⛔ PEDIDO CANCELADO — NÃO ENVIAR</div>':""}${!canc&&saidaEhMkt(p)&&!saidaColetado(p)?(()=>{const pz=saidaPrazoPed(p);if(!pz)return"";const f=pz-Date.now();return`<div style="font-size:22px;font-weight:900;text-align:center;color:${f<0?"#b91c1c":f<=2*3600e3?"#b45309":"#15803d"}">🚚 ${f<0?"ATRASADO · era para sair até ":"Tem que sair até "}${esc(saidaFmt(pz))}</div>`})():""}
       ${ok?`<div style="font-size:24px;font-weight:900;color:#b45309;text-align:center">⚠️ JÁ EMBALADO ${esc(fdh(p.embalado.em))}${p.embalado.por&&S.names&&S.names[p.embalado.por]?" · "+esc(S.names[p.embalado.por]):""}<br><span style="font-size:16px">Não embale de novo.</span></div>`:""}
       <div style="display:flex;justify-content:space-between;font-size:16px;color:#555"><span>Pedido <b style="color:#111;font-size:20px">${esc(numFmt(p.numero))}</b> · ${esc(String(p.origem||"").replace(" Shop",""))}</span><span>${esc(String(p.comprador||p.cliente||"").replace(/\s*\(.*\)$/,"").slice(0,30))}</span></div>
       <div style="background:${bg};border-radius:12px;padding:10px 12px">${itHtml||'<span style="font-size:22px;color:#999">sem itens</span>'}</div>
@@ -3996,7 +3996,7 @@ setInterval(()=>{if(S.view==="quadro")renderQuadro();if(S.view==="vpainel")rende
   if(S.isAdmin)db.collection("acessos").onSnapshot(sn=>{S.acessos=sn.docs.map(d=>({id:d.id}));if(S.view==="usu")renderUsu()},()=>{});
   [["metas","metas"],["empresa","emp"]].forEach(([doc,key])=>{let first=true;db.doc("config/"+doc).onSnapshot(s=>{S[key]=s.exists?s.data():{};if(first){first=false;ready()}schedule()},()=>{})});
 })();
-/* ===== v156: gravação em lotes + coleta sem hora · v155: Prazo de saída dos pedidos de marketplace (bip da loja) =====
+/* ===== v157: estrutura de ferro = 7 dias úteis · v156: gravação em lotes + coleta sem hora · v155: Prazo de saída dos pedidos de marketplace (bip da loja) =====
    Regra (Daniel, 29/12/2026):
    - Vendido em dia de envio entre 08h e 12h  -> a loja tem que bipar até 19h do mesmo dia.
    - Vendido entre 12h e 08h                  -> até 12h do próximo dia de envio.
@@ -4012,10 +4012,13 @@ function saidaMs(ymd,h){return Date.parse(ymd+"T"+String(h).padStart(2,"0")+":00
 function saidaMais1(ymd){const d=new Date(ymd+"T12:00:00Z");d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10)}
 function diaDeEnvio(ymd){const w=new Date(ymd+"T12:00:00Z").getUTCDay();return w>=1&&w<=5&&!saidaFeriados().includes(ymd)}
 function proxDiaEnvio(ymd){let d=ymd;for(let i=0;i<30;i++){d=saidaMais1(d);if(diaDeEnvio(d))return d}return d}
-function prazoSaidaMs(iso){const t=Date.parse(iso||"");if(!t)return 0;const b=saidaBr(t);
+function prazoSaidaMs(iso,est){const t=Date.parse(iso||"");if(!t)return 0;const b=saidaBr(t);
+  if(est){let d=b.ymd;for(let i=0;i<7;i++)d=proxDiaEnvio(d);return saidaMs(d,19)}
   if(diaDeEnvio(b.ymd)){if(b.h<8)return saidaMs(b.ymd,12);if(b.h<12)return saidaMs(b.ymd,19)}
   return saidaMs(proxDiaEnvio(b.ymd),12)}
-window.ACL.prazoSaida=iso=>{const m=prazoSaidaMs(iso);return m?new Date(m).toISOString():""};
+window.ACL.prazoSaida=(iso,est)=>{const m=prazoSaidaMs(iso,est);return m?new Date(m).toISOString():""};
+function saidaEstr(p){return(p.itens||[]).some(i=>{try{return ehEstrutura(i)}catch(e){return false}})}
+function saidaPrazoPed(p){return prazoSaidaMs(saidaVenda(p).em,saidaEstr(p))}
 function saidaVenda(p){const c=p.coletaMkt||{};return{em:c.vendaEm||p.criadoEm||"",aprox:!c.vendaEm}}
 function saidaColetado(p){return !!(p.coletaMkt&&p.coletaMkt.ok)}
 function saidaEhMkt(p){return !!p.blingId&&SAIDA_MKT.includes(p.origem)}
@@ -4024,7 +4027,7 @@ function saidaEtapa(p){if(p.embalado&&p.embalado.ok)return"embalado";if(p.etique
 function saidaFmt(ms){const b=saidaBr(ms);const hoje=saidaBr(Date.now()).ymd;const am=saidaMais1(hoje);const hh=String(Math.floor(b.h)).padStart(2,"0")+"h"+(b.h%1?String(Math.round(b.h%1*60)).padStart(2,"0"):"");
   return (b.ymd===hoje?"hoje":b.ymd===am?"amanhã":b.ymd.slice(8,10)+"/"+b.ymd.slice(5,7))+" "+hh}
 function saidaDur(ms){const m=Math.round(Math.abs(ms)/60000);const d=Math.floor(m/1440),h=Math.floor(m%1440/60),mi=m%60;return(d?d+" d ":"")+(d||h?h+" h ":"")+(d?"":mi+" min")}
-function saidaLista(){const now=Date.now();return(S.ped||[]).filter(saidaNoRadar).map(p=>{const v=saidaVenda(p);const pz=prazoSaidaMs(v.em);return{p,venda:v.em,aprox:v.aprox,prazo:pz,falta:pz-now,etapa:saidaEtapa(p),lido:(p.coletaMkt&&p.coletaMkt.lido)||"",evento:(p.coletaMkt&&p.coletaMkt.evento)||""}}).filter(x=>x.prazo).sort((a,b)=>a.prazo-b.prazo)}
+function saidaLista(){const now=Date.now();return(S.ped||[]).filter(saidaNoRadar).map(p=>{const v=saidaVenda(p);const est=saidaEstr(p);const pz=prazoSaidaMs(v.em,est);return{p,est,venda:v.em,aprox:v.aprox,prazo:pz,falta:pz-now,etapa:saidaEtapa(p),lido:(p.coletaMkt&&p.coletaMkt.lido)||"",evento:(p.coletaMkt&&p.coletaMkt.evento)||""}}).filter(x=>x.prazo).sort((a,b)=>a.prazo-b.prazo)}
 function saidaCor(x){return x.falta<0?"#b91c1c":x.falta<=2*3600e3?"#b45309":"#15803d"}
 /* Faixa no topo para todos */
 function saidaAlertaAtualiza(){let el=document.getElementById("saida-alerta");if(!el){const ref=document.getElementById("bl-alerta");if(!ref||!ref.parentNode)return;el=document.createElement("div");el.id="saida-alerta";el.hidden=true;el.style.cssText="margin-top:12px;padding:12px 16px;border:2px solid #b45309;border-radius:10px;background:#fff7ed;color:#7c2d12;font-weight:600";ref.parentNode.insertBefore(el,ref)}
@@ -4037,10 +4040,10 @@ function saidaAlertaAtualiza(){let el=document.getElementById("saida-alerta");if
     '<div style="font-weight:400;margin-top:4px;font-size:14px">'+venc.concat(prox).slice(0,8).map(linha).join("<br>")+(venc.length+prox.length>8?"<br>e mais "+(venc.length+prox.length-8)+"…":"")+'</div></div><button type="button" class="btn" id="saida-ver">Ver saída do dia</button></div>';
   el.hidden=false}
 function saidaModal(){const L=saidaLista();const run=S.saidaRun||{};const grupos=[["Passou do prazo",x=>x.falta<0],["Vence nas próximas 4 h",x=>x.falta>=0&&x.falta<=4*3600e3],["Depois",x=>x.falta>4*3600e3]];
-  const tab=L2=>`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Pedido</th><th>Loja / nº</th><th>Cliente</th><th>Venda</th><th>Onde está aqui</th><th>Sair até</th><th>Última leitura da loja</th></tr></thead><tbody>${L2.map(x=>`<tr><td class="num">${esc(numFmt(x.p.numero))}</td><td>${esc(x.p.origem||"")}<br><span class="small num">${esc(x.p.mktNumero||"")}</span></td><td>${esc(x.p.comprador||x.p.cliente||"")}</td><td class="small">${esc(saidaFmt(Date.parse(x.venda)))}${x.aprox?' <span title="Hora aproximada (chegada no sistema). A conferência na loja corrige.">≈</span>':""}</td><td>${esc(x.etapa)}</td><td style="color:${saidaCor(x)};font-weight:800">${esc(saidaFmt(x.prazo))}<br><span class="small">${x.falta<0?"atrasado "+esc(saidaDur(x.falta)):"faltam "+esc(saidaDur(x.falta))}</span></td><td class="small">${x.lido?esc(saidaFmt(Date.parse(x.lido)))+(x.evento?"<br>"+esc(x.evento):""):"ainda não conferido"}</td></tr>`).join("")||'<tr><td colspan="7" class="muted">Nenhum.</td></tr>'}</tbody></table></div>`;
+  const tab=L2=>`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Pedido</th><th>Loja / nº</th><th>Cliente</th><th>Venda</th><th>Tipo</th><th>Onde está aqui</th><th>Sair até</th><th>Última leitura da loja</th></tr></thead><tbody>${L2.map(x=>`<tr><td class="num">${esc(numFmt(x.p.numero))}</td><td>${esc(x.p.origem||"")}<br><span class="small num">${esc(x.p.mktNumero||"")}</span></td><td>${esc(x.p.comprador||x.p.cliente||"")}</td><td class="small">${esc(saidaFmt(Date.parse(x.venda)))}${x.aprox?' <span title="Hora aproximada (chegada no sistema). A conferência na loja corrige.">≈</span>':""}</td><td class="small">${x.est?"estrutura · 7 dias úteis":"tecido"}</td><td>${esc(x.etapa)}</td><td style="color:${saidaCor(x)};font-weight:800">${esc(saidaFmt(x.prazo))}<br><span class="small">${x.falta<0?"atrasado "+esc(saidaDur(x.falta)):"faltam "+esc(saidaDur(x.falta))}</span></td><td class="small">${x.lido?esc(saidaFmt(Date.parse(x.lido)))+(x.evento?"<br>"+esc(x.evento):""):"ainda não conferido"}</td></tr>`).join("")||'<tr><td colspan="8" class="muted">Nenhum.</td></tr>'}</tbody></table></div>`;
   const fora=(run.fora||[]);
   openModal(`<div class="panel-h"><h3>🚚 Saída do dia · marketplace</h3><button type="button" class="btn ghost sm" data-act="close">Fechar</button></div>
-  <p class="small muted">Vale o bip da loja. Regra: vendido entre 8h e 12h sai até 19h do mesmo dia; vendido entre 12h e 8h sai até 12h do próximo dia de envio. Sábado, domingo e feriado não têm envio. Conferência nas lojas: ${run.em?esc(saidaFmt(Date.parse(run.em))):"ainda não rodou"}.</p>
+  <p class="small muted">Vale o bip da loja. Tecido (linha casa: tapetes, cilindros, capas, painéis…): vendido entre 8h e 12h sai até 19h do mesmo dia; vendido entre 12h e 8h sai até 12h do próximo dia de envio. Pedido com estrutura de ferro (mesmo junto com tecido): até 19h do 7º dia útil depois da venda. Sábado, domingo e feriado não têm envio. Conferência nas lojas: ${run.em?esc(saidaFmt(Date.parse(run.em))):"ainda não rodou"}.</p>
   ${grupos.map(([t,f])=>{const g=L.filter(f);return`<h4 style="margin:14px 0 6px">${esc(t)} <span class="pill cinza">${g.length}</span></h4>`+tab(g)}).join("")}
   ${fora.length?`<h4 style="margin:14px 0 6px">Na loja, mas ainda sem pedido no sistema <span class="pill cinza">${fora.length}</span></h4><div class="small">${fora.map(f=>esc((f.loja||"")+" "+(f.mktNumero||"")+(f.venda?" · venda "+saidaFmt(Date.parse(f.venda))+" · sair até "+saidaFmt(prazoSaidaMs(f.venda)):"")+(f.obs?" · "+f.obs:""))).join("<br>")}</div>`:""}
   ${S.isAdmin?`<details style="margin-top:14px"><summary class="small">Feriados sem envio (gestor)</summary><textarea id="saida-fer" rows="3" style="width:100%">${esc(saidaFeriados().join(", "))}</textarea><button type="button" class="btn sm" id="saida-fer-ok">Salvar feriados</button></details>`:""}`)}
@@ -4048,12 +4051,14 @@ document.addEventListener("click",async e=>{const t=e.target&&e.target.closest&&
   if(t.id==="saida-ver"){saidaModal();return}
   const v=(document.getElementById("saida-fer").value.match(/\d{4}-\d{2}-\d{2}/g)||[]);try{await S.db.doc("config/saida").set({feriados:v,em:new Date().toISOString(),por:S.uid||""});toast("Feriados salvos ("+v.length+")")}catch(x){toast("Não salvou: "+(x.message||x),true)}});
 /* Usado pela conferência automática (Claude no Chrome do Daniel) */
-window.ACL.saidaPendentes=function(){return(S.ped||[]).filter(p=>saidaEhMkt(p)&&p.status!=="cancelado"&&!saidaColetado(p)&&Date.parse(p.criadoEm||0)>=Date.parse(SAIDA_INICIO)).map(p=>({id:p.id,numero:p.numero,loja:p.origem,mktNumero:p.mktNumero||"",cliente:p.comprador||p.cliente||"",etapa:saidaEtapa(p),vendaEm:(p.coletaMkt&&p.coletaMkt.vendaEm)||"",statusSistema:p.status}))};
+window.ACL.saidaPendentes=function(){return(S.ped||[]).filter(p=>saidaEhMkt(p)&&p.status!=="cancelado"&&!saidaColetado(p)&&Date.parse(p.criadoEm||0)>=Date.parse(SAIDA_INICIO)).map(p=>({id:p.id,numero:p.numero,loja:p.origem,mktNumero:p.mktNumero||"",cliente:p.comprador||p.cliente||"",etapa:saidaEtapa(p),vendaEm:(p.coletaMkt&&p.coletaMkt.vendaEm)||"",estrutura:saidaEstr(p),prazo:(()=>{const m=saidaPrazoPed(p);return m?new Date(m).toISOString():""})(),statusSistema:p.status}))};
+/* Recalcula "no prazo" dos já coletados (ex.: depois de mudar a regra) */
+window.ACL.saidaRecalcular=async function(){let n=0;for(const p of (S.ped||[]).filter(x=>saidaEhMkt(x)&&x.coletaMkt&&x.coletaMkt.ok&&x.coletaMkt.em)){const pz=prazoSaidaMs(p.coletaMkt.vendaEm||p.criadoEm,saidaEstr(p));const np=pz?Date.parse(p.coletaMkt.em)<=pz:null;if(np!==p.coletaMkt.noPrazo){try{await S.db.doc("pedidos/"+p.id).update({coletaMkt:Object.assign({},p.coletaMkt,{noPrazo:np,regra:saidaEstr(p)?"estrutura7":"tecido"})});n++}catch(e){}}}return n};
 window.ACL.saidaGravar=async function(lista,fora){if(!S.db)throw new Error("sistema não carregou");const now=new Date().toISOString();let n=0,col=0;window.ACL.saidaUltimo={rodando:true,em:now};
   const um=async r=>{const p=(S.ped||[]).find(x=>x.id===r.id||(r.mktNumero&&String(x.mktNumero||"")===String(r.mktNumero)));if(!p)return;
     const c=Object.assign({},p.coletaMkt||{},{lido:now,status:r.status||"",evento:String(r.evento||"").slice(0,140),fonte:p.origem});if(r.vendaEm&&Date.parse(r.vendaEm))c.vendaEm=new Date(r.vendaEm).toISOString();
     const up={coletaMkt:c};
-    if(r.coletado&&!c.ok){c.ok=true;c.em=r.coletaEm&&Date.parse(r.coletaEm)?new Date(r.coletaEm).toISOString():"";const pz=prazoSaidaMs(c.vendaEm||p.criadoEm);c.noPrazo=pz&&c.em?Date.parse(c.em)<=pz:null;col++;
+    if(r.coletado&&!c.ok){c.ok=true;c.em=r.coletaEm&&Date.parse(r.coletaEm)?new Date(r.coletaEm).toISOString():"";const pz=prazoSaidaMs(c.vendaEm||p.criadoEm,saidaEstr(p));c.noPrazo=pz&&c.em?Date.parse(c.em)<=pz:null;col++;
       if(p.status!=="enviado"){up.status="enviado";up.enviadoEm=c.em||now}
       up.trilha=addTr(p,"expedicao","coletado","Bipado pela "+(p.origem||"loja")+(c.em?" em "+saidaFmt(Date.parse(c.em)):" (hora não informada pela loja)")+(c.noPrazo===false?" (FORA do prazo)":""))}
     try{await S.db.doc("pedidos/"+p.id).update(up);n++}catch(x){}};
@@ -5386,4 +5391,4 @@ setTimeout(async()=>{try{if(!window.SB)return;const r=await window.SB.rpc("wa_po
 
 </body>
 </html>
-<!-- publicado 05/11/2026 · v156 29/12/2026 -->
+<!-- publicado 05/11/2026 · v157 29/12/2026 -->
