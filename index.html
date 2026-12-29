@@ -3996,7 +3996,7 @@ setInterval(()=>{if(S.view==="quadro")renderQuadro();if(S.view==="vpainel")rende
   if(S.isAdmin)db.collection("acessos").onSnapshot(sn=>{S.acessos=sn.docs.map(d=>({id:d.id}));if(S.view==="usu")renderUsu()},()=>{});
   [["metas","metas"],["empresa","emp"]].forEach(([doc,key])=>{let first=true;db.doc("config/"+doc).onSnapshot(s=>{S[key]=s.exists?s.data():{};if(first){first=false;ready()}schedule()},()=>{})});
 })();
-/* ===== v155: Prazo de saída dos pedidos de marketplace (bip da loja) =====
+/* ===== v156: gravação em lotes + coleta sem hora · v155: Prazo de saída dos pedidos de marketplace (bip da loja) =====
    Regra (Daniel, 29/12/2026):
    - Vendido em dia de envio entre 08h e 12h  -> a loja tem que bipar até 19h do mesmo dia.
    - Vendido entre 12h e 08h                  -> até 12h do próximo dia de envio.
@@ -4049,16 +4049,17 @@ document.addEventListener("click",async e=>{const t=e.target&&e.target.closest&&
   const v=(document.getElementById("saida-fer").value.match(/\d{4}-\d{2}-\d{2}/g)||[]);try{await S.db.doc("config/saida").set({feriados:v,em:new Date().toISOString(),por:S.uid||""});toast("Feriados salvos ("+v.length+")")}catch(x){toast("Não salvou: "+(x.message||x),true)}});
 /* Usado pela conferência automática (Claude no Chrome do Daniel) */
 window.ACL.saidaPendentes=function(){return(S.ped||[]).filter(p=>saidaEhMkt(p)&&p.status!=="cancelado"&&!saidaColetado(p)&&Date.parse(p.criadoEm||0)>=Date.parse(SAIDA_INICIO)).map(p=>({id:p.id,numero:p.numero,loja:p.origem,mktNumero:p.mktNumero||"",cliente:p.comprador||p.cliente||"",etapa:saidaEtapa(p),vendaEm:(p.coletaMkt&&p.coletaMkt.vendaEm)||"",statusSistema:p.status}))};
-window.ACL.saidaGravar=async function(lista,fora){if(!S.db)throw new Error("sistema não carregou");const now=new Date().toISOString();let n=0,col=0;
-  for(const r of (lista||[])){const p=(S.ped||[]).find(x=>x.id===r.id||(r.mktNumero&&String(x.mktNumero||"")===String(r.mktNumero)));if(!p)continue;
+window.ACL.saidaGravar=async function(lista,fora){if(!S.db)throw new Error("sistema não carregou");const now=new Date().toISOString();let n=0,col=0;window.ACL.saidaUltimo={rodando:true,em:now};
+  const um=async r=>{const p=(S.ped||[]).find(x=>x.id===r.id||(r.mktNumero&&String(x.mktNumero||"")===String(r.mktNumero)));if(!p)return;
     const c=Object.assign({},p.coletaMkt||{},{lido:now,status:r.status||"",evento:String(r.evento||"").slice(0,140),fonte:p.origem});if(r.vendaEm&&Date.parse(r.vendaEm))c.vendaEm=new Date(r.vendaEm).toISOString();
     const up={coletaMkt:c};
-    if(r.coletado&&!c.ok){c.ok=true;c.em=r.coletaEm&&Date.parse(r.coletaEm)?new Date(r.coletaEm).toISOString():now;const pz=prazoSaidaMs(c.vendaEm||p.criadoEm);c.noPrazo=pz?Date.parse(c.em)<=pz:null;col++;
-      if(p.status!=="enviado"){up.status="enviado";up.enviadoEm=c.em}
-      up.trilha=addTr(p,"expedicao","coletado","Bipado pela "+(p.origem||"loja")+" em "+saidaFmt(Date.parse(c.em))+(c.noPrazo===false?" (FORA do prazo)":""))}
-    try{await S.db.doc("pedidos/"+p.id).update(up);n++}catch(x){}}
+    if(r.coletado&&!c.ok){c.ok=true;c.em=r.coletaEm&&Date.parse(r.coletaEm)?new Date(r.coletaEm).toISOString():"";const pz=prazoSaidaMs(c.vendaEm||p.criadoEm);c.noPrazo=pz&&c.em?Date.parse(c.em)<=pz:null;col++;
+      if(p.status!=="enviado"){up.status="enviado";up.enviadoEm=c.em||now}
+      up.trilha=addTr(p,"expedicao","coletado","Bipado pela "+(p.origem||"loja")+(c.em?" em "+saidaFmt(Date.parse(c.em)):" (hora não informada pela loja)")+(c.noPrazo===false?" (FORA do prazo)":""))}
+    try{await S.db.doc("pedidos/"+p.id).update(up);n++}catch(x){}};
+  const L=(lista||[]).slice();while(L.length){await Promise.all(L.splice(0,6).map(r=>um(r).catch(()=>{})))}
   try{await S.db.doc("saidaRun/status").set({em:now,por:S.uid||"",gravados:n,coletados:col,fora:(fora||[]).slice(0,200)})}catch(x){}
-  try{saidaAlertaAtualiza()}catch(x){}return{gravados:n,coletados:col}};
+  try{saidaAlertaAtualiza()}catch(x){}window.ACL.saidaUltimo={rodando:false,em:now,gravados:n,coletados:col};return{gravados:n,coletados:col}};
 function saidaSub(){try{if(!S.saidaRunSub&&S.db&&S.user){S.saidaRunSub=true;S.db.doc("saidaRun/status").onSnapshot(sn=>{S.saidaRun=(sn.exists&&sn.data())||{};saidaAlertaAtualiza()},()=>{S.saidaRunSub=false});S.db.doc("config/saida").onSnapshot(sn=>{S.saidaCfg=(sn.exists&&sn.data())||{};saidaAlertaAtualiza()},()=>{})}}catch(e){}}
 setTimeout(()=>{saidaSub();try{saidaAlertaAtualiza()}catch(e){}},12000);
 setInterval(()=>{saidaSub();try{saidaAlertaAtualiza()}catch(e){}},60000);
@@ -5385,4 +5386,4 @@ setTimeout(async()=>{try{if(!window.SB)return;const r=await window.SB.rpc("wa_po
 
 </body>
 </html>
-<!-- publicado 05/11/2026 · v155 29/12/2026 -->
+<!-- publicado 05/11/2026 · v156 29/12/2026 -->
